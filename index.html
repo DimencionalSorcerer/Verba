@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Verba</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#101922">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Verba">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=Instrument+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#070b10;--card:#101922;--card2:#17232f;--ink:#e9eef0;--soft:#8fa1ab;--accent:#8fc4b8;--line:#243543;color-scheme:dark;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:"Instrument Sans",system-ui,sans-serif;overflow:hidden}
+.card{position:relative;height:100%;margin:8px;height:calc(100% - 16px);background:var(--card);border-radius:22px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.top{display:flex;gap:6px;align-items:center}
+.chips{display:flex;gap:6px;flex:1;overflow-x:auto;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+button{font:inherit;color:var(--ink);cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.chip{border:0;background:var(--card2);font-size:13px;padding:7px 11px;border-radius:99px;white-space:nowrap}
+.chip[aria-pressed="true"]{background:var(--accent);color:#0a1713;font-weight:600}
+.plus{border:1px solid var(--line);background:transparent;width:34px;height:34px;border-radius:50%;font-size:20px;line-height:1;flex:none}
+.meta{display:flex;justify-content:space-between;color:var(--soft);font-size:13px}
+.body{flex:1;min-height:0;display:flex;align-items:center;overflow-y:auto}
+blockquote{margin:0;font-family:Literata,Georgia,serif;line-height:1.36;white-space:pre-line;width:100%;border-left:2px solid var(--accent);padding-left:14px}
+.who{font-size:15px;line-height:1.4}
+.who b{font-weight:600}
+.who span{display:block;color:var(--soft);font-size:13px}
+.acts{display:grid;grid-template-columns:1fr 1.25fr 1fr 1fr;gap:6px}
+.acts button{border:1px solid var(--line);background:var(--card2);border-radius:12px;padding:11px 4px;font-size:13px}
+.acts .on{background:var(--accent);border-color:var(--accent);color:#0a1713;font-weight:600}
+.link{background:none;border:0;color:var(--accent);font-size:13px;text-decoration:underline;align-self:center;padding:2px 8px}
+.panel{position:absolute;inset:0;background:var(--card);border-radius:22px;padding:14px;overflow-y:auto;z-index:5}
+.panel[hidden]{display:none}
+.ph{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.ph h2{margin:0;font-size:17px;font-weight:600}
+.ph button{border:1px solid var(--line);background:var(--card2);border-radius:10px;padding:7px 12px;font-size:13px}
+.item{background:var(--card2);border-radius:14px;padding:12px 14px;margin-bottom:10px}
+.item p{margin:0 0 6px;font-family:Literata,Georgia,serif;font-size:16px;line-height:1.4;white-space:pre-line}
+.item small{color:var(--soft);font-size:12.5px;display:block}
+.item .r{margin-top:8px;display:flex;gap:14px}
+.item .r button{background:none;border:0;color:var(--accent);font-size:13px;padding:0}
+.empty{color:var(--soft);font-size:15px;line-height:1.45}
+label{display:block;font-size:13px;color:var(--soft);margin:10px 0 4px}
+textarea,input,select{width:100%;font:inherit;font-size:15px;background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px}
+textarea{min-height:110px;font-family:Literata,Georgia,serif;resize:vertical}
+.go{margin-top:14px;width:100%;border:0;background:var(--accent);color:#0a1713;font-weight:600;border-radius:12px;padding:12px;font-size:15px}
+.toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:#0a1713;padding:9px 16px;border-radius:99px;font-size:14px;z-index:9}
+.toast[hidden]{display:none}
+@media (prefers-reduced-motion:no-preference){.body blockquote{animation:in .35s ease}@keyframes in{from{opacity:0}to{opacity:1}}}
+</style>
+</head>
+<body>
+<main class="card" id="app">
+  <div class="top">
+    <div class="chips" id="chips" role="group" aria-label="Tipo de lectura">
+      <button class="chip" data-f="all" aria-pressed="true">Todo</button>
+      <button class="chip" data-f="p" aria-pressed="false">Poemas</button>
+      <button class="chip" data-f="f" aria-pressed="false">Filosofía</button>
+      <button class="chip" data-f="x" aria-pressed="false">Frases</button>
+    </div>
+    <button class="plus" id="add" aria-label="Añadir lectura propia">+</button>
+  </div>
+  <div class="meta"><span id="date"></span><span id="cat"></span></div>
+  <div class="body"><blockquote id="q"></blockquote></div>
+  <div class="who" id="who"></div>
+  <div class="acts">
+    <button id="prev">‹ Anterior</button>
+    <button id="save">♡ Guardar</button>
+    <button id="copy">Copiar</button>
+    <button id="next">Siguiente ›</button>
+  </div>
+  <button class="link" id="seeSaved"></button>
+  <section class="panel" id="panel" hidden></section>
+</main>
+<div class="toast" id="toast" hidden></div>
+<script>
+var B=[
+{c:"p",a:"Antonio Machado",s:"Proverbios y cantares",t:"Caminante, no hay camino,\nse hace camino al andar."},
+{c:"p",a:"Antonio Machado",s:"Proverbios y cantares",t:"Hoy es siempre todavía."},
+{c:"p",a:"Antonio Machado",s:"Proverbios y cantares",t:"Converso con el hombre que siempre va conmigo."},
+{c:"p",a:"Gustavo Adolfo Bécquer",s:"Rima IV",t:"Podrá no haber poetas;\npero siempre habrá poesía."},
+{c:"p",a:"Gustavo Adolfo Bécquer",s:"Rima XXI",t:"¿Qué es poesía?\n…\nPoesía… eres tú."},
+{c:"p",a:"Gustavo Adolfo Bécquer",s:"Rima LIII",t:"Volverán las oscuras golondrinas\nen tu balcón sus nidos a colgar."},
+{c:"p",a:"Rubén Darío",s:"Canción de otoño en primavera",t:"Juventud, divino tesoro,\n¡ya te vas para no volver!"},
+{c:"p",a:"Rubén Darío",s:"Lo fatal",t:"Ser y no saber nada,\ny ser sin rumbo cierto."},
+{c:"p",a:"Rubén Darío",s:"Sonatina",t:"La princesa está triste…\n¿Qué tendrá la princesa?"},
+{c:"p",a:"Jorge Manrique",s:"Coplas por la muerte de su padre",t:"Nuestras vidas son los ríos\nque van a dar en la mar."},
+{c:"p",a:"Pedro Calderón de la Barca",s:"La vida es sueño",t:"Que toda la vida es sueño,\ny los sueños, sueños son."},
+{c:"p",a:"Francisco de Quevedo",s:"Amor constante más allá de la muerte",t:"Polvo serán, mas polvo enamorado."},
+{c:"p",a:"Federico García Lorca",s:"Romance sonámbulo",t:"Verde que te quiero verde.\nVerde viento. Verdes ramas."},
+{c:"p",a:"José Martí",s:"Versos sencillos",t:"Cultivo una rosa blanca\nen julio como en enero,\npara el amigo sincero\nque me da su mano franca."},
+{c:"p",a:"José Martí",s:"Versos sencillos",t:"Con los pobres de la tierra\nquiero yo mi suerte echar."},
+{c:"p",a:"Sor Juana Inés de la Cruz",s:"Redondillas",t:"Hombres necios que acusáis\na la mujer sin razón."},
+{c:"p",a:"Garcilaso de la Vega",s:"Soneto XXIII",t:"Coged de vuestra alegre primavera\nel dulce fruto, antes que el tiempo airado."},
+{c:"p",a:"José de Espronceda",s:"Canción del pirata",t:"Que es mi barco mi tesoro,\nque es mi dios la libertad."},
+{c:"p",a:"José Asunción Silva",s:"Nocturno",t:"Una noche, una noche toda llena de murmullos."},
+{c:"p",a:"Lope de Vega",s:"Rimas",t:"Desmayarse, atreverse, estar furioso,\náspero, tierno, liberal, esquivo."},
+{c:"f",a:"Séneca",s:"Sobre la brevedad de la vida",t:"No es que tengamos poco tiempo, sino que perdemos mucho."},
+{c:"f",a:"Séneca",s:"Cartas a Lucilio",t:"Sufrimos más a menudo en la imaginación que en la realidad."},
+{c:"f",a:"Séneca",s:"Cartas a Lucilio",t:"Ningún viento es favorable para quien no sabe adónde va."},
+{c:"f",a:"Séneca",s:"Sobre la brevedad de la vida",t:"La vida, si sabes usarla, es larga."},
+{c:"f",a:"Marco Aurelio",s:"Meditaciones",t:"El alma se tiñe del color de sus pensamientos."},
+{c:"f",a:"Marco Aurelio",s:"Meditaciones",t:"Lo que no beneficia al enjambre, no beneficia a la abeja."},
+{c:"f",a:"Marco Aurelio",s:"Meditaciones",t:"Lo que se interpone en el camino se convierte en el camino."},
+{c:"f",a:"Epicteto",s:"Enquiridión",t:"No nos afectan las cosas, sino la opinión que tenemos de ellas."},
+{c:"f",a:"Epicteto",s:"Enquiridión",t:"Hay cosas que dependen de nosotros y otras que no dependen de nosotros."},
+{c:"f",a:"Sócrates",s:"Apología, de Platón",t:"Una vida sin examen no merece ser vivida."},
+{c:"f",a:"Platón",s:"La República",t:"El comienzo es la parte más importante de cualquier trabajo."},
+{c:"f",a:"Heráclito",s:"Fragmentos",t:"Nadie se baña dos veces en el mismo río."},
+{c:"f",a:"Aristóteles",s:"Metafísica",t:"Todos los seres humanos desean por naturaleza saber."},
+{c:"f",a:"Friedrich Nietzsche",s:"Crepúsculo de los ídolos",t:"Quien tiene un porqué para vivir puede soportar casi cualquier cómo."},
+{c:"f",a:"Friedrich Nietzsche",s:"La gaya ciencia",t:"Llega a ser el que eres."},
+{c:"f",a:"Friedrich Nietzsche",s:"Crepúsculo de los ídolos",t:"Sin música, la vida sería un error."},
+{c:"f",a:"Blaise Pascal",s:"Pensamientos",t:"El corazón tiene razones que la razón no conoce."},
+{c:"f",a:"Blaise Pascal",s:"Pensamientos",t:"El hombre no es más que una caña, la más débil de la naturaleza; pero es una caña pensante."},
+{c:"f",a:"Michel de Montaigne",s:"Ensayos",t:"Mi oficio y mi arte es vivir."},
+{c:"f",a:"Immanuel Kant",s:"¿Qué es la Ilustración?",t:"Atrévete a saber."},
+{c:"f",a:"Baruch Spinoza",s:"Tratado político",t:"No reír, no llorar, no detestar, sino comprender."},
+{c:"f",a:"René Descartes",s:"Discurso del método",t:"Pienso, luego existo."},
+{c:"f",a:"Voltaire",s:"Cándido",t:"Hay que cultivar nuestro jardín."},
+{c:"f",a:"Lao Tse",s:"Tao Te Ching",t:"Un viaje de mil millas comienza con el primer paso."},
+{c:"f",a:"Confucio",s:"Analectas",t:"Aprender sin pensar es inútil; pensar sin aprender, peligroso."},
+{c:"x",a:"Juan Pablo Duarte",s:"",t:"Sed justos lo primero, si queréis ser felices."},
+{c:"x",a:"Juan Pablo Duarte",s:"",t:"Vivir sin patria es lo mismo que vivir sin honor."},
+{c:"x",a:"José Martí",s:"",t:"Ser cultos es el único modo de ser libres."},
+{c:"x",a:"José Martí",s:"",t:"Un principio justo, desde el fondo de una cueva, puede más que un ejército."},
+{c:"x",a:"José Martí",s:"",t:"La mejor manera de decir es hacer."},
+{c:"x",a:"Miguel de Cervantes",s:"Don Quijote de la Mancha",t:"El que lee mucho y anda mucho, ve mucho y sabe mucho."},
+{c:"x",a:"Miguel de Cervantes",s:"Don Quijote de la Mancha",t:"La verdad adelgaza y no quiebra, y siempre anda sobre la mentira como el aceite sobre el agua."},
+{c:"x",a:"Miguel de Cervantes",s:"Don Quijote de la Mancha",t:"Quien canta, su mal espanta."},
+{c:"x",a:"Baltasar Gracián",s:"Oráculo manual",t:"Lo bueno, si breve, dos veces bueno."},
+{c:"x",a:"Santa Teresa de Jesús",s:"",t:"Nada te turbe, nada te espante, todo se pasa."},
+{c:"x",a:"Santiago Ramón y Cajal",s:"",t:"Todo hombre puede ser, si se lo propone, escultor de su propio cerebro."},
+{c:"x",a:"Simón Bolívar",s:"Discurso de Angostura",t:"Moral y luces son nuestras primeras necesidades."}
+];
+var CAT={p:"Poema",f:"Filosofía",x:"Frase"};
+B.forEach(function(x,i){x.id="b"+i});
+function ld(k){try{var v=JSON.parse(localStorage.getItem(k)||"[]");return Array.isArray(v)?v:[]}catch(e){return[]}}
+function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+var mine=ld("mine"),fav=ld("fav2"),f="all",off=0;
+function $(i){return document.getElementById(i)}
+function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}
+function hash(s){var h=2166136261;for(var i=0;i<s.length;i++){h=Math.imul(h^s.charCodeAt(i),16777619)}return h>>>0}
+function all(){return B.concat(mine)}
+function byId(id){return all().filter(function(x){return x.id===id})[0]}
+function list(){return all().filter(function(x){return f==="all"||x.c===f}).sort(function(a,b){return hash(a.id)-hash(b.id)})}
+function day(){var n=new Date();return Math.floor(Date.UTC(n.getFullYear(),n.getMonth(),n.getDate())/864e5)}
+function cur(){var l=list(),k=((day()+off)%l.length+l.length)%l.length;return l[k]}
+function size(n){return n<50?30:n<90?26:n<140?23:n<200?20:17}
+function sig(x){return x.a+(x.s?", "+x.s:"")}
+function toast(m){var t=$("toast");t.textContent=m;t.hidden=false;clearTimeout(toast.k);toast.k=setTimeout(function(){t.hidden=true},1600)}
+function copy(x){
+  var txt=x.t+"\n— "+sig(x);
+  function fb(){var a=document.createElement("textarea");a.value=txt;a.style.position="fixed";a.style.opacity="0";document.body.appendChild(a);a.select();var ok=false;try{ok=document.execCommand("copy")}catch(e){}document.body.removeChild(a);toast(ok?"Copiado":"No se pudo copiar")}
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){toast("Copiado")},fb)}else{fb()}
+}
+function render(){
+  var x=cur(),q=$("q"),isF=fav.indexOf(x.id)>-1;
+  q.textContent=x.t;q.style.fontSize=size(x.t.length)+"px";
+  $("who").innerHTML="<b>"+esc(x.a)+"</b>"+(x.s?"<span>"+esc(x.s)+"</span>":"");
+  $("cat").textContent=CAT[x.c];
+  var s=new Date().toLocaleDateString("es-DO",{weekday:"long",day:"numeric",month:"long"});
+  $("date").textContent=off===0?"Hoy, "+s:"Navegando";
+  var b=$("save");b.textContent=isF?"♥ Guardada":"♡ Guardar";b.className=isF?"on":"";
+  $("seeSaved").textContent="Ver guardados ("+fav.length+")";
+}
+function panel(html){var p=$("panel");p.innerHTML=html;p.hidden=false;p.scrollTop=0}
+function closeP(){$("panel").hidden=true}
+function head(t){return '<div class="ph"><h2>'+t+'</h2><button data-a="close">Cerrar</button></div>'}
+function savedView(){
+  var h=head("Guardados ("+fav.length+")");
+  var items=fav.map(byId).filter(Boolean);
+  if(!items.length){h+='<p class="empty">Aún no guardas nada. Toca ♡ Guardar en la lectura que te guste.</p>'}
+  items.forEach(function(x){h+='<div class="item"><p>'+esc(x.t)+'</p><small>'+esc(sig(x))+" · "+CAT[x.c]+'</small><div class="r"><button data-a="cp" data-id="'+x.id+'">Copiar</button><button data-a="rm" data-id="'+x.id+'">Quitar</button></div></div>'});
+  panel(h);
+}
+function addView(){
+  var h=head("Añadir lectura")+
+  '<label for="nt">Texto (poema, frase o fragmento)</label><textarea id="nt" placeholder="Escribe aquí…"></textarea>'+
+  '<label for="na">Autor</label><input id="na" placeholder="Tú o quien lo escribió">'+
+  '<label for="nc">Categoría</label><select id="nc"><option value="p">Poema</option><option value="f">Filosofía</option><option value="x">Frase</option></select>'+
+  '<button class="go" data-a="new">Añadir a mi biblioteca</button>';
+  if(mine.length){h+='<h2 style="font-size:15px;margin:22px 0 10px">Tus lecturas ('+mine.length+')</h2>';
+    mine.forEach(function(x){h+='<div class="item"><p>'+esc(x.t)+'</p><small>'+esc(x.a)+" · "+CAT[x.c]+'</small><div class="r"><button data-a="del" data-id="'+x.id+'">Eliminar</button></div></div>'})}
+  panel(h);
+}
+$("next").onclick=function(){off++;render()};
+$("prev").onclick=function(){off--;render()};
+$("save").onclick=function(){var id=cur().id,k=fav.indexOf(id);if(k>-1)fav.splice(k,1);else fav.push(id);sv("fav2",fav);render()};
+$("copy").onclick=function(){copy(cur())};
+$("seeSaved").onclick=savedView;
+$("add").onclick=addView;
+$("chips").onclick=function(e){
+  var b=e.target.closest("button");if(!b)return;
+  f=b.getAttribute("data-f");off=0;
+  [].forEach.call(document.querySelectorAll(".chip"),function(c){c.setAttribute("aria-pressed",c===b?"true":"false")});
+  render();
+};
+$("panel").onclick=function(e){
+  var b=e.target.closest("button");if(!b)return;
+  var a=b.getAttribute("data-a"),id=b.getAttribute("data-id");
+  if(a==="close"){closeP();render()}
+  else if(a==="cp"){var x=byId(id);if(x)copy(x)}
+  else if(a==="rm"){fav=fav.filter(function(i){return i!==id});sv("fav2",fav);savedView();render()}
+  else if(a==="del"){mine=mine.filter(function(m){return m.id!==id});fav=fav.filter(function(i){return i!==id});sv("mine",mine);sv("fav2",fav);addView();render()}
+  else if(a==="new"){
+    var t=$("nt").value.trim(),au=$("na").value.trim()||"Autor desconocido",c=$("nc").value;
+    if(!t){toast("Escribe el texto primero");return}
+    mine.push({id:"u"+Date.now(),c:c,a:au,s:"",t:t});sv("mine",mine);
+    toast("Añadida");addView();render();
+  }
+};
+render();
+</script>
+<script>
+if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){})})}
+</script>
+</body>
+</html>
