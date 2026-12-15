@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "io.github.dimencionalsorcerer.twa",
+        "sha256_cert_fingerprints": ["66:0B:ED:81:89:6B:8F:E9:F7:1D:E0:13:4A:35:A8:D3:A6:FD:76:EE:AB:81:D4:A6:38:59:0A:D9:6A:48:E0:2E"]
+      }
+    }]
