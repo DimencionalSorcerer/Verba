@@ -359,6 +359,19 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
 .more { border-top: 1px solid var(--line); }
 .more > summary { min-height: var(--tap); display: flex; align-items: center; color: var(--accent); font-size: var(--fs-sm); cursor: pointer; }
 .more[open] > summary { margin-bottom: var(--gap-2); }
+/* Centrado editorial en la pestaña Hoy */
+#view-today:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-block: 16px 32px;
+}
+
+#view-today .quote {
+  margin-block: 14px;
+  font-size: clamp(22px, 6vw, 30px);
+  line-height: 1.45;
+}
 /* 11. Diseño Web de Escritorio (pantallas >= 900px) */
 @media (min-width: 900px) {
   .app {
