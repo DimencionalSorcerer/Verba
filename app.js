@@ -583,7 +583,6 @@ function themePickerHtml() {
       refresh();
       toast("Perfil guardado");
     },
-    },
     prev: function () { S.off--; renderToday(); },
     next: function () { S.off++; renderToday(); },
     save: function (id) { ST.toggleSaved(id); refresh(); },
