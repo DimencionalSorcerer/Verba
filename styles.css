@@ -450,13 +450,13 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
   }
 }
 /* Comportamiento inteligente del botón + según la pestaña activa */
-.app:has(#view-tertulia:not([hidden])) .app_head button,
-.app:has(#view-settings:not([hidden])) .app_head button {
+.app:has(#view-tertulia:not([hidden])) .app_head .icon-btn,
+.app:has(#view-settings:not([hidden])) .app_head .icon-btn {
   display: none;
 }
 
-.app:has(#view-community:not([hidden])) .app_head button,
-.app:has(#view-library:not([hidden])) .app_head button {
+.app:has(#view-community:not([hidden])) .app_head .icon-btn,
+.app:has(#view-library:not([hidden])) .app_head .icon-btn {
   position: fixed;
   right: 22px;
   bottom: 76px;

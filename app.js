@@ -274,7 +274,6 @@
       '<div class="stack">' +
         '<div class="row"><label class="sr-only" for="search">Buscar por texto o autor</label>' +
           '<input id="search" type="search" class="grow" placeholder="Buscar por texto o autor" value="' + esc(S.query) + '">' +
-          '<button class="btn btn--sm" data-act="publish">Publicar</button></div>' +
         '<div class="chips nowrap-scroll" role="group" aria-label="Tipo de escrito">' + chipsHtml(FILTERS, S.filter, "filter") + "</div>" +
         '<div class="feed" id="feed"></div>' +
       "</div>";
@@ -370,27 +369,24 @@ function themePickerHtml() {
   
 
   function renderSettings() {
-     $("#view-settings").innerHTML =
+    $("#view-settings").innerHTML =
       '<div class="stack">' +
-      '<div class="surface stack"><h3>Firma de autor</h3>' +
-      '<p class="muted">Este nombre aparecerá cuando publiques nuevos escritos o comentarios.</p>' +
+      '<div class="surface stack"><h3>Perfil</h3>' +
+      '<p class="muted">Tu firma aparece al publicar escritos o comentarios. Tu país es opcional y sirve para el reconocimiento local y nacional.</p>' +
       '<input class="input" id="inp-signature" type="text" maxlength="40" value="' + esc(ST.signature()) + '" placeholder="Tu nombre o seudónimo">' +
-      '<button class="btn btn--primary" data-act="saveSignature">Guardar firma</button></div>' +
-      '<div class="surface stack"><h3>Ubicación voluntaria</h3>' +
-      '<p class="muted">Opcional. Permite participar en el reconocimiento local y nacional sin compartir datos exactos.</p>' +
       '<select class="input" id="inp-location">' +
       ["", "República Dominicana", "Argentina", "Bolivia", "Chile", "Colombia", "Costa Rica", "Cuba", "Ecuador", "El Salvador", "España", "Estados Unidos", "Guatemala", "Honduras", "México", "Nicaragua", "Panamá", "Paraguay", "Perú", "Puerto Rico", "Uruguay", "Venezuela", "Otro país"].map(function (c) {
         return '<option value="' + esc(c) + '"' + (ST.location() === c ? " selected" : "") + ">" + esc(c || "Prefiero no compartir mi país") + "</option>";
       }).join("") +
       '</select>' +
-      '<button class="btn btn--primary" data-act="saveLocation">Guardar ubicación</button></div>' +
-       themePickerHtml() +
+      '<button class="btn btn--primary" data-act="saveProfile">Guardar perfil</button></div>' +
+      themePickerHtml() +
       '<div class="surface stack"><h3>Respaldo</h3>' +
       '<p class="muted">Guarda tus escritos, comentarios, temas y guardados en un archivo .json. Al importarlo, se suma a lo que ya tienes en este dispositivo.</p>' +
       '<button class="btn btn--primary" data-act="export">Exportar respaldo</button>' +
       '<button class="btn" data-act="import">Importar respaldo</button></div>' +
       '</div>';
-}
+  }
   var RENDER = { today: renderToday, community: renderCommunity, tertulia: renderTertulia, library: renderLibrary, settings: renderSettings};
 
   function setView(name) {
@@ -579,19 +575,14 @@ function themePickerHtml() {
       refresh();
       toast("Tema actualizado");
     },
-    saveSignature: function () {
-      var input = $("#inp-signature");
-      if (!input) return;
-      ST.setSignature(input.value);
+    saveProfile: function () {
+      var sig = $("#inp-signature");
+      var loc = $("#inp-location");
+      if (sig) ST.setSignature(sig.value);
+      if (loc) ST.setLocation(loc.value);
       refresh();
-      toast("Firma guardada");
+      toast("Perfil guardado");
     },
-    saveLocation: function () {
-      var input = $("#inp-location");
-      if (!input) return;
-      ST.setLocation(input.value);
-      refresh();
-      toast("Ubicación guardada");
     },
     prev: function () { S.off--; renderToday(); },
     next: function () { S.off++; renderToday(); },
