@@ -360,23 +360,29 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
 .more > summary { min-height: var(--tap); display: flex; align-items: center; color: var(--accent); font-size: var(--fs-sm); cursor: pointer; }
 .more[open] > summary { margin-bottom: var(--gap-2); }
 
+/* Fondo con contraste y centrado cuando estás en Hoy */
+.app:has(#view-today:not([hidden])) {
+  background: var(--bg);
+}
+
+.app:has(#view-today:not([hidden])) .views {
+  display: flex;
+  flex-direction: column;
+}
+
 /* Tarjeta editorial centrada en la pestaña Hoy */
-view-today:not([hidden]) {
+#view-today:not([hidden]) {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 20px 18px;
+  padding: 22px 18px;
   margin-block: auto;
+  width: 100%;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
   min-height: auto;
-}
-
-/* Fondo con contraste alrededor cuando estás en Hoy */
-.app:has(#view-today:not([hidden])) {
-  background: var(--bg);
 }
 
 #view-today .quote {
