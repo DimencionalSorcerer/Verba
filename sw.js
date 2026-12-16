@@ -1,5 +1,5 @@
 /* Verba · sw.js — caché offline. Sube CACHE cada vez que cambies archivos de CORE. */
-const CACHE = "verba-v7";
+const CACHE = "verba-v8";
 const CORE = [
   "./",
   "index.html",
