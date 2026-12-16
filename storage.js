@@ -1,0 +1,391 @@
+/* ==========================================================================
+   Verba · storage.js
+   Capa de persistencia sobre localStorage. Expone window.Verba.storage.
+
+   - Solo guarda lo que crea la persona (escritos, comentarios, temas,
+     guardados). El catálogo y el mock viven en data.js y nunca se persisten.
+   - Todo lo que entra (de localStorage o de un respaldo) pasa por un
+     sanitizador: lo inválido se descarta y los textos se recortan.
+   - Si localStorage falla (lleno, bloqueado), la app sigue funcionando en
+     memoria y se avisa con el callback de onError().
+   - Para migrar a un backend, basta reimplementar estas mismas funciones.
+   Requiere data.js cargado antes.
+   ========================================================================== */
+(function (root) {
+  "use strict";
+
+  var V = (root.Verba = root.Verba || {});
+
+  var KEYS = {
+    entries: "verba.v2.entries",
+    comments: "verba.v2.comments",
+    topics: "verba.v2.topics",
+    saved: "verba.v2.saved",
+    meta: "verba.v2.meta"
+  };
+  var LEGACY_KEYS = { mine: "mine", favorites: "fav2" };   // versión 1 de Verba
+
+  var LIMITS = {
+    text: 2000, title: 120, name: 80, source: 120,
+    tag: 24, tags: 8, comment: 1000, topicTitle: 140, topicPrompt: 500, id: 80
+  };
+
+  var D = null;                       // Verba.data (se asigna en init)
+  var LOCAL = "u-local";
+  var reserved = new Set();           // ids de catálogo/mock: un respaldo no puede pisarlos
+  var errorHandler = function () {};
+  var state = { entries: [], comments: [], topics: [], saved: [], meta: {} };
+
+  /* ---------- localStorage seguro ---------- */
+
+  function read(key, fallback) {
+    try {
+      var raw = root.localStorage.getItem(key);
+      return raw == null ? fallback : JSON.parse(raw);
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function write(key, value) {
+    try {
+      root.localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (e) {
+      errorHandler(e);
+      return false;
+    }
+  }
+
+  function persist(name) { return write(KEYS[name], state[name]); }
+
+  /* ---------- Validación ---------- */
+
+  function has(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
+  function str(v, max) { return typeof v === "string" ? v.trim().slice(0, max) : ""; }
+  function isoOr(v, fallback) {
+    return typeof v === "string" && !isNaN(Date.parse(v)) ? v : (fallback || new Date().toISOString());
+  }
+
+  function cleanTags(v) {
+    var list = Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : [];
+    var out = [];
+    list.forEach(function (t) {
+      t = str(String(t), 64).replace(/^#/, "").toLowerCase().slice(0, LIMITS.tag);
+      if (t && out.indexOf(t) === -1) out.push(t);
+    });
+    return out.slice(0, LIMITS.tags);
+  }
+
+  function sanitizeEntry(r) {
+    if (!r || typeof r !== "object") return null;
+    var id = str(r.id, LIMITS.id), text = str(r.text, LIMITS.text);
+    if (!id || !text || !has(D.KINDS, r.kind)) return null;
+
+    var visibility = r.visibility === "public" ? "public" : "private";
+    var candidate = !!r.dailyCandidate;
+    var status = D.DAILY_STATUS.indexOf(r.dailyStatus) > -1 ? r.dailyStatus : "none";
+    if (status !== "none" && !(candidate && visibility === "public")) status = "none";   // invariante del esquema
+
+    return {
+      id: id,
+      kind: r.kind,
+      title: str(r.title, LIMITS.title),
+      text: text,
+      authorName: str(r.authorName, LIMITS.name) || "Tú",
+      source: str(r.source, LIMITS.source),
+      publishedBy: str(r.publishedBy, LIMITS.id) || LOCAL,
+      createdAt: isoOr(r.createdAt),
+      visibility: visibility,
+      dailyCandidate: candidate,
+      dailyStatus: status,
+      savedCount: Math.max(0, parseInt(r.savedCount, 10) || 0),
+      tags: cleanTags(r.tags)
+    };
+  }
+
+  function sanitizeComment(r) {
+    if (!r || typeof r !== "object") return null;
+    var id = str(r.id, LIMITS.id), targetId = str(r.targetId, LIMITS.id), text = str(r.text, LIMITS.comment);
+    if (!id || !targetId || !text) return null;
+    if (r.targetType !== "entry" && r.targetType !== "topic") return null;
+    return {
+      id: id,
+      targetType: r.targetType,
+      targetId: targetId,
+      parentId: str(r.parentId, LIMITS.id) || null,
+      authorName: str(r.authorName, LIMITS.name) || "Tú",
+      publishedBy: str(r.publishedBy, LIMITS.id) || LOCAL,
+      text: text,
+      createdAt: isoOr(r.createdAt)
+    };
+  }
+
+  function sanitizeTopic(r) {
+    if (!r || typeof r !== "object") return null;
+    var id = str(r.id, LIMITS.id), title = str(r.title, LIMITS.topicTitle);
+    if (!id || !title) return null;
+    return {
+      id: id,
+      title: title,
+      prompt: str(r.prompt, LIMITS.topicPrompt),
+      authorName: str(r.authorName, LIMITS.name) || "Tú",
+      publishedBy: str(r.publishedBy, LIMITS.id) || LOCAL,
+      createdAt: isoOr(r.createdAt),
+      visibility: r.visibility === "private" ? "private" : "public",
+      status: r.status === "closed" ? "closed" : "open",
+      entryIds: (Array.isArray(r.entryIds) ? r.entryIds : []).map(function (x) { return str(x, LIMITS.id); }).filter(Boolean),
+      tags: cleanTags(r.tags)
+    };
+  }
+
+  function sanitizeIds(v) {
+    var out = [];
+    (Array.isArray(v) ? v : []).forEach(function (x) {
+      x = str(x, LIMITS.id);
+      if (x && out.indexOf(x) === -1) out.push(x);
+    });
+    return out;
+  }
+
+  /* Valida una lista completa y descarta duplicados por id. */
+  function cleanList(list, fn) {
+    var seen = {}, out = [];
+    (Array.isArray(list) ? list : []).forEach(function (raw) {
+      var item = fn(raw);
+      if (item && !seen[item.id]) { seen[item.id] = true; out.push(item); }
+    });
+    return out;
+  }
+
+  /* ---------- Utilidades ---------- */
+
+  function newId(prefix) {
+    return prefix + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  function indexOfId(list, id) {
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return i;
+    return -1;
+  }
+
+  /* Reglas de merge (importación): el respaldo gana si el id ya existe. */
+  function mergeList(name, incoming, fn) {
+    var count = 0;
+    cleanList(incoming, fn).forEach(function (item) {
+      if (reserved.has(item.id)) return;
+      item.publishedBy = LOCAL;                  // un respaldo solo trae lo que es de esta persona
+      var i = indexOfId(state[name], item.id);
+      if (i > -1) state[name][i] = item; else state[name].push(item);
+      count++;
+    });
+    return count;
+  }
+
+  /* ---------- Migración desde la versión 1 ("mine" y "fav2") ---------- */
+
+  function migrateLegacy() {
+    if (state.meta.migrated) return;
+
+    var legacyToNew = {};
+    D.CATALOG.forEach(function (e) { if (e.legacyId) legacyToNew[e.legacyId] = e.id; });
+
+    var mine = read(LEGACY_KEYS.mine, []);
+    (Array.isArray(mine) ? mine : []).forEach(function (m) {
+      if (!m || typeof m !== "object" || typeof m.id !== "string" || !has(D.LEGACY_KIND, m.c)) return;
+      var stamp = parseInt(m.id.replace(/\D/g, ""), 10);
+      var entry = sanitizeEntry({
+        id: "e-" + m.id,
+        kind: D.LEGACY_KIND[m.c],
+        text: m.t,
+        authorName: m.a,
+        source: m.s,
+        publishedBy: LOCAL,
+        createdAt: stamp > 1e12 && stamp < 4e12 ? new Date(stamp).toISOString() : undefined,
+        visibility: "private"
+      });
+      if (entry && indexOfId(state.entries, entry.id) === -1) {
+        state.entries.push(entry);
+        legacyToNew[m.id] = entry.id;
+      }
+    });
+
+    var fav = read(LEGACY_KEYS.favorites, []);
+    (Array.isArray(fav) ? fav : []).forEach(function (old) {
+      var id = legacyToNew[old];
+      if (id && state.saved.indexOf(id) === -1) state.saved.push(id);
+    });
+
+    state.meta.migrated = true;
+    persist("entries"); persist("saved"); persist("meta");
+    // Las claves antiguas se dejan intactas a propósito (migración no destructiva).
+  }
+
+  /* ---------- API pública ---------- */
+
+  var api = {
+    LIMITS: LIMITS,
+
+    /** Carga lo guardado y migra la versión 1 si hace falta. Llamar una vez al inicio. */
+    init: function (data) {
+      D = data;
+      LOCAL = D.LOCAL_USER_ID;
+      [D.CATALOG, D.MOCK.entries, D.MOCK.topics, D.MOCK.comments].forEach(function (list) {
+        list.forEach(function (x) { reserved.add(x.id); });
+      });
+      state.entries = cleanList(read(KEYS.entries, []), sanitizeEntry);
+      state.comments = cleanList(read(KEYS.comments, []), sanitizeComment);
+      state.topics = cleanList(read(KEYS.topics, []), sanitizeTopic);
+      state.saved = sanitizeIds(read(KEYS.saved, []));
+      var meta = read(KEYS.meta, {});
+      state.meta = meta && typeof meta === "object" && !Array.isArray(meta) ? meta : {};
+      migrateLegacy();
+    },
+
+    /** Registra una función que se llama cuando no se puede escribir en el dispositivo. */
+    onError: function (fn) { errorHandler = typeof fn === "function" ? fn : function () {}; },
+
+    newId: newId,
+
+    /* Firma por defecto de la persona (para escritos, comentarios y temas). */
+    signature: function () { return str(state.meta.signature, LIMITS.name) || "Tú"; },
+    setSignature: function (name) {
+      state.meta.signature = str(name, LIMITS.name) || "Tú";
+      persist("meta");
+    },
+    location: function () {
+      return state.meta.location || "";
+    },
+    setLocation: function (loc) {
+      state.meta.location = str(loc, 80);
+      persist("meta");
+    },
+    
+    /* Tema visual ("dark" | "oled" | "sepia") */
+    theme: function () {
+      var t = state.meta && state.meta.theme;
+      return (t === "oled" || t === "sepia" || t === "dark") ? t : "dark";
+    },
+    setTheme: function (theme) {
+      var next = (theme === "oled" || theme === "sepia" || theme === "dark") ? theme : "dark";
+      state.meta.theme = next;
+      persist("meta");
+      return next;
+    },
+
+    /* Escritos */
+    entries: function () { return state.entries.slice(); },
+    hasEntry: function (id) { return indexOfId(state.entries, id) > -1; },
+    addEntry: function (fields) {
+      var entry = sanitizeEntry(Object.assign({}, fields, {
+        id: newId("e"), publishedBy: LOCAL, createdAt: new Date().toISOString(), savedCount: 0
+      }));
+      if (!entry) return null;
+      state.entries.push(entry);
+      persist("entries");
+      return entry;
+    },
+    updateEntry: function (id, fields) {
+      var i = indexOfId(state.entries, id);
+      if (i < 0) return null;
+      var old = state.entries[i];
+      var entry = sanitizeEntry(Object.assign({}, old, fields, {
+        id: old.id, publishedBy: old.publishedBy, createdAt: old.createdAt, savedCount: old.savedCount
+      }));
+      if (!entry) return null;
+      state.entries[i] = entry;
+      persist("entries");
+      return entry;
+    },
+    deleteEntry: function (id) {
+      var i = indexOfId(state.entries, id);
+      if (i < 0) return false;
+      state.entries.splice(i, 1);
+      state.comments = state.comments.filter(function (c) { return !(c.targetType === "entry" && c.targetId === id); });
+      state.saved = state.saved.filter(function (s) { return s !== id; });
+      persist("entries"); persist("comments"); persist("saved");
+      return true;
+    },
+
+    /* Comentarios (de escritos y de temas de tertulia; un nivel de respuestas) */
+    comments: function () { return state.comments.slice(); },
+    addComment: function (fields) {
+      var c = sanitizeComment(Object.assign({}, fields, {
+        id: newId("c"), publishedBy: LOCAL, createdAt: new Date().toISOString()
+      }));
+      if (!c) return null;
+      state.comments.push(c);
+      persist("comments");
+      return c;
+    },
+    deleteComment: function (id) {
+      var before = state.comments.length;
+      state.comments = state.comments.filter(function (c) { return c.id !== id && c.parentId !== id; });
+      if (state.comments.length === before) return false;
+      persist("comments");
+      return true;
+    },
+
+    /* Temas de tertulia */
+    topics: function () { return state.topics.slice(); },
+    addTopic: function (fields) {
+      var t = sanitizeTopic(Object.assign({}, fields, {
+        id: newId("t"), publishedBy: LOCAL, createdAt: new Date().toISOString(), status: "open"
+      }));
+      if (!t) return null;
+      state.topics.push(t);
+      persist("topics");
+      return t;
+    },
+
+    /* Guardados: lista de ids, el más reciente al final */
+    saved: function () { return state.saved.slice(); },
+    isSaved: function (id) { return state.saved.indexOf(id) > -1; },
+    toggleSaved: function (id) {
+      var i = state.saved.indexOf(id);
+      if (i > -1) state.saved.splice(i, 1); else state.saved.push(id);
+      persist("saved");
+      return i < 0;
+    },
+
+    /* Respaldo .json */
+    exportBackup: function () {
+      return {
+        app: "verba",
+        schema: D.SCHEMA_VERSION,
+        exportedAt: new Date().toISOString(),
+        signature: api.signature(),
+        theme: api.theme(),
+        entries: state.entries,
+        comments: state.comments,
+        topics: state.topics,
+        saved: state.saved
+      };
+    },
+    exportJSON: function () { return JSON.stringify(api.exportBackup(), null, 2); },
+
+    /** Suma un respaldo a lo existente. Lanza Error con un mensaje claro si no es válido. */
+    importBackup: function (text) {
+      var data;
+      try { data = JSON.parse(text); } catch (e) { throw new Error("El archivo no es un JSON válido."); }
+      if (!data || typeof data !== "object" || data.app !== "verba") throw new Error("Este archivo no parece un respaldo de Verba.");
+      if (typeof data.schema === "number" && data.schema > D.SCHEMA_VERSION) throw new Error("El respaldo es de una versión más nueva de Verba.");
+
+      var result = {
+        entries: mergeList("entries", data.entries, sanitizeEntry),
+        comments: mergeList("comments", data.comments, sanitizeComment),
+        topics: mergeList("topics", data.topics, sanitizeTopic),
+        saved: 0
+      };
+      sanitizeIds(data.saved).forEach(function (id) {
+        if (state.saved.indexOf(id) === -1) { state.saved.push(id); result.saved++; }
+      });
+      if (data.signature && !state.meta.signature) state.meta.signature = str(data.signature, LIMITS.name);
+
+      persist("entries"); persist("comments"); persist("topics"); persist("saved"); persist("meta");
+      return result;
+    }
+  };
+
+  V.storage = api;
+})(window);
