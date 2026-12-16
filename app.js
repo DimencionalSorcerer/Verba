@@ -273,7 +273,7 @@
     $("#view-community").innerHTML =
       '<div class="stack">' +
         '<div class="row"><label class="sr-only" for="search">Buscar por texto o autor</label>' +
-          '<input id="search" type="search" class="grow" placeholder="Buscar por texto o autor" value="' + esc(S.query) + '">' +
+          '<input id="search" type="search" class="grow" placeholder="Buscar por texto o autor" value="' + esc(S.query) + '"></div>' +
         '<div class="chips nowrap-scroll" role="group" aria-label="Tipo de escrito">' + chipsHtml(FILTERS, S.filter, "filter") + "</div>" +
         '<div class="feed" id="feed"></div>' +
       "</div>";
