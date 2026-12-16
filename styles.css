@@ -449,3 +449,9 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
     margin: 0 auto;
   }
 }
+/* Evitar que "Siguiente ›" se parta en dos líneas dentro de la tarjeta */
+#view-today .btn {
+  white-space: nowrap;
+  padding-inline: 10px;
+  font-size: 13.5px;
+}
