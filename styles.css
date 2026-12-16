@@ -449,9 +449,31 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
     margin: 0 auto;
   }
 }
-/* Evitar que "Siguiente ›" se parta en dos líneas dentro de la tarjeta */
-#view-today .btn {
-  white-space: nowrap;
-  padding-inline: 10px;
-  font-size: 13.5px;
+/* Comportamiento inteligente del botón + según la pestaña activa */
+.app:has(#view-tertulia:not([hidden])) .app_head button,
+.app:has(#view-settings:not([hidden])) .app_head button {
+  display: none;
+}
+
+.app:has(#view-community:not([hidden])) .app_head button,
+.app:has(#view-library:not([hidden])) .app_head button {
+  position: fixed;
+  right: 22px;
+  bottom: 76px;
+  z-index: 20;
+  width: 52px;
+  height: 52px;
+  font-size: 24px;
+  background: var(--accent);
+  color: #0b0e12;
+  border-color: transparent;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+/* Alineación editorial en Lecturas relacionadas de Tertulia */
+#view-tertulia blockquote {
+  text-align: left;
+  border-left: 2px solid var(--accent);
+  padding-left: 12px;
+  margin-block: 8px 14px;
 }

@@ -247,9 +247,9 @@
           '<button class="btn" data-act="prev">‹ Anterior</button>' +
           '<button class="btn' + (saved ? " btn--on" : "") + '" data-act="save" data-id="' + esc(e.id) + '">' + (saved ? "♥ Guardada" : "♡ Guardar") + "</button>" +
           '<button class="btn" data-act="copy" data-id="' + esc(e.id) + '">Copiar</button>' +
-          '<button class="btn" data-act="next">Siguiente ›</button>' +
+          '<button class="btn" data-act="next">Sig. ›</button>' +
         "</div>" +
-        '<div class="row center">' + actBtn("comments", e.id, "Comentarios (" + n + ")") + actBtn("propose", "", "Proponer un texto mío") + "</div>" +
+        '<div class="row center">' + actBtn("comments", e.id, "Comentarios (" + n + ")") + "</div>" +
       "</div>";
   }
 
