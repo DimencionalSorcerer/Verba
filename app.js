@@ -22,6 +22,35 @@
   var FILTERS = [["all", "Todo"], ["poem", "Poema"], ["philosophy", "Filosofía"], ["quote", "Frase"], ["reflection", "Reflexión"]];
   var VIEWS = ["today", "community", "tertulia", "library", "settings"];
   var DAILY_MIN = 10, DAILY_MAX = 600;
+  var LOCATIONS = ["", "República Dominicana", "Argentina", "Bolivia", "Chile", "Colombia", "Costa Rica", "Cuba", "Ecuador", "El Salvador", "España", "Estados Unidos", "Guatemala", "Honduras", "México", "Nicaragua", "Panamá", "Paraguay", "Perú", "Puerto Rico", "Uruguay", "Venezuela", "Otro país"];
+  var THEMES = [
+    ["dark", "Nocturno", ["#070b10", "#101922", "#8fc4b8"]],
+    ["oled", "OLED", ["#000000", "#080c10", "#8fc4b8"]],
+    ["sepia", "Papel cálido", ["#e9e1d2", "#f5efe4", "#2e6f65"]],
+    ["amber", "Ámbar", ["#0d0905", "#1a130c", "#e0a94e"]],
+    ["forest", "Bosque", ["#060d0a", "#0f1b16", "#d9d2b6"]],
+    ["ink", "Tinta", ["#dfe3e8", "#eef0f3", "#2c4a7c"]]
+  ];
+  var FONT_OPTS = [["compact", "Compacto"], ["standard", "Estándar"], ["wide", "Amplio"]];
+  var VIS_OPTS = [["public", "Público"], ["private", "Privado / Borrador"]];
+  var RESET_WORD = "BORRAR";
+  var FREQ_OPTS = [["1", "1 vez al día"], ["2", "2 veces al día"], ["3", "3 veces al día"]];
+  var FREQ_HINT = {
+    1: "Cambia a medianoche.",
+    2: "Cambia a medianoche y a mediodía.",
+    3: "Cambia a medianoche, a las 8:00 a. m. y a las 4:00 p. m."
+  };
+
+  var FORMATS = [["square", "Cuadrada"], ["story", "Historia"]];
+  var SIZES = { square: [1080, 1080], story: [1080, 1920] };
+  var SHARE_COLORS = {
+    dark:   { name: "Nocturno",     bg: "#070b10", ink: "#e9eef0", soft: "#8fa1ab", accent: "#8fc4b8" },
+    oled:   { name: "OLED",         bg: "#000000", ink: "#eef2f5", soft: "#96a8b3", accent: "#8fc4b8" },
+    sepia:  { name: "Papel cálido", bg: "#e9e1d2", ink: "#241f1a", soft: "#665c52", accent: "#2e6f65" },
+    amber:  { name: "Ámbar",        bg: "#0d0905", ink: "#f1e6d3", soft: "#b09c82", accent: "#e0a94e" },
+    forest: { name: "Bosque",       bg: "#060d0a", ink: "#e8efe6", soft: "#8fa89a", accent: "#d9d2b6" },
+    ink:    { name: "Tinta",        bg: "#dfe3e8", ink: "#161d2b", soft: "#586275", accent: "#2c4a7c" }
+  };
 
   var S = {
     view: "today",
@@ -32,7 +61,8 @@
     topicId: null,     // tema activo de Tertulia
     replyTo: null,     // id del comentario al que se está respondiendo
     panel: null,       // función que devuelve {title, html} mientras hay un panel abierto
-    opener: null       // elemento que abrió el panel (para devolverle el foco)
+    opener: null,      // elemento que abrió el panel (para devolverle el foco)
+    share: null,       // estado del panel «Compartir como imagen»
   };
 
   var uid = 0;
@@ -40,10 +70,27 @@
   /* ---------- Utilidades ---------- */
 
   function $(sel) { return document.querySelector(sel); }
+  function syncThemeColor() {
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+  }
+
   function applyTheme(theme) {
     var next = ST.setTheme(theme);
     document.documentElement.setAttribute("data-theme", next);
+    syncThemeColor();
     return next;
+  }
+  
+  function applyReading() {
+    document.documentElement.setAttribute("data-reading", ST.prefs().fontSize);
+  }
+  syncThemeColor();
+
+  function initials(name) {
+    var p = String(name || "").trim().split(/\s+/).filter(Boolean);
+    if (!p.length) return "T";
+    return (p[0].charAt(0) + (p.length > 1 ? p[p.length - 1].charAt(0) : "")).toUpperCase();
   }
 
   function esc(s) {
@@ -126,13 +173,46 @@
      solo entrarían los que alguien apruebe ("featured"). */
   function dailyPool() {
     return allEntries()
+      .filter(function (e) { return e.publishedBy !== LOCAL || ST.privacy().dailyEligible; })
       .filter(function (e) { return e.visibility === "public" && e.dailyCandidate && e.dailyStatus !== "none"; })
       .sort(function (a, b) { return hash(a.id) - hash(b.id); });
   }
 
+   /* Número de tramo: con n cambios al día, el día se divide en n bloques iguales (24, 12 u 8 h). */
+  function slotNumber() {
+    var n = ST.prefs().dailyFreq;
+    return dayNumber() * n + Math.floor(new Date().getHours() / (24 / n));
+  }
+
+  function nextChangeLabel() {
+    var step = 24 / ST.prefs().dailyFreq, now = new Date();
+    var next = new Date(now.getFullYear(), now.getMonth(), now.getDate(), (Math.floor(now.getHours() / step) + 1) * step);
+    return next.getDate() !== now.getDate()
+      ? "Próxima lectura a medianoche"
+      : "Próxima lectura a las " + next.toLocaleTimeString("es-DO", { hour: "numeric", minute: "2-digit" });
+  }
+
+   /* Evita el mismo autor dos veces seguidas (determinista: mismo resultado para la misma lista). */
+  function spreadAuthors(list) {
+    var out = list.slice();
+    for (var i = 1; i < out.length; i++) {
+      if (out[i].authorName !== out[i - 1].authorName) continue;
+      for (var j = i + 1; j < out.length; j++) {
+        if (out[j].authorName !== out[i - 1].authorName) { var t = out[i]; out[i] = out[j]; out[j] = t; break; }
+      }
+    }
+    return out;
+  }
+
+  /* Cada vuelta completa del catálogo usa un orden distinto (la semilla incluye el número de vuelta). */
   function currentDaily() {
-    var pool = dailyPool();
-    return pool[(((dayNumber() + S.off) % pool.length) + pool.length) % pool.length];
+    var pool = dailyPool(), n = pool.length;
+    var slot = slotNumber() + S.off;
+    var cycle = Math.floor(slot / n);
+    var order = spreadAuthors(pool.slice().sort(function (a, b) {
+      return hash(a.id + ":" + cycle) - hash(b.id + ":" + cycle);
+    }));
+    return order[((slot % n) + n) % n];
   }
 
   function dailyIssue(text, visibility) {
@@ -174,6 +254,7 @@
       foot = '<div class="post__foot">' +
         actBtn("save", e.id, (saved ? "♥ Guardada" : "♡ Guardar") + (count ? " · " + count : "")) +
         actBtn("copy", e.id, "Copiar") +
+        actBtn("shareImage", e.id, "Imagen") +
         actBtn("comments", e.id, "Comentarios (" + n + ")");
       if (ST.hasEntry(e.id)) foot += actBtn("edit", e.id, "Editar") + actBtn("del", e.id, "Eliminar", " btn--danger");
       foot += "</div>";
@@ -183,6 +264,7 @@
       '<div class="post__head"><span class="badge badge--quiet">' + esc(KINDS[e.kind]) + "</span><span>" + statusBadges(e) + "</span></div>" +
       (e.title ? '<h3 class="post__title">' + esc(e.title) + "</h3>" : "") +
       '<p class="post__text">' + esc(e.text) + "</p>" +
+      '<div class="orn" aria-hidden="true"></div>' +
       '<p class="post__by">' + esc(by) + "</p>" +
       (e.tags.length ? '<div class="post__tags tags">' + e.tags.map(function (t) { return '<span class="tag">#' + esc(t) + "</span>"; }).join("") + "</div>" : "") +
       foot + "</article>";
@@ -224,10 +306,21 @@
 
     var list = roots.length ? roots.map(function (c) { return item(c, false); }).join("") : '<p class="empty">Aún no hay comentarios. Sé la primera persona en opinar.</p>';
     return '<div class="thread">' + list + "</div>" +
-      (closed ? '<p class="muted">Este tema está cerrado.</p>' : commentForm(type, targetId, null, "Escribe un comentario"));
+    (closed ? '<p class="muted">' + esc(typeof closed === "string" ? closed : "Este tema está cerrado.") + "</p>" : commentForm(type, targetId, null, "Escribe un comentario"));
   }
 
   /* ---------- Vistas ---------- */
+
+    function greetingHtml() {
+    var h = new Date().getHours();
+    var p = h >= 5 && h < 12 ? ["Buenos días", "mañana"]
+      : h >= 12 && h < 19 ? ["Buenas tardes", "tarde"]
+      : ["Buenas noches", "noche"];
+    var n = ST.signature().trim();
+    var first = n !== "Tú" && n.split(/\s+/).length === 1 ? n : "";
+    return '<div class="greeting"><h2 class="greeting__title">' + p[0] + (first ? ", " + esc(first) : "") + "</h2>" +
+      '<p class="muted">Una lectura para esta ' + p[1] + ".</p></div>";
+  }
 
   function renderToday() {
     var e = currentDaily();
@@ -239,9 +332,10 @@
       : "Navegando";
 
     $("#view-today").innerHTML =
-      '<div class="today">' +
+      '<div class="today">' + (S.off === 0 ? greetingHtml() : "") +
         '<div class="today__meta"><span>' + esc(date) + "</span><span>" + esc(KINDS[e.kind]) + "</span></div>" +
-        '<div class="today__body"><blockquote class="quote" style="font-size:' + fontSize(e.text.length) + 'px">' + esc(e.text) + "</blockquote></div>" +
+        '<div class="today__body"><blockquote class="quote" style="font-size:calc(' + fontSize(e.text.length) + 'px * var(--read-scale, 1))">' + esc(e.text) + "</blockquote></div>" +
+        '<div class="orn" aria-hidden="true"></div>' +
         '<div class="byline"><b>' + esc(e.authorName) + "</b>" + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>" +
         '<div class="actions">' +
           '<button class="btn" data-act="prev">‹ Anterior</button>' +
@@ -249,7 +343,8 @@
           '<button class="btn" data-act="copy" data-id="' + esc(e.id) + '">Copiar</button>' +
           '<button class="btn" data-act="next">Sig. ›</button>' +
         "</div>" +
-        '<div class="row center">' + actBtn("comments", e.id, "Comentarios (" + n + ")") + "</div>" +
+        '<div class="row center" style="gap:var(--gap-3)">' + actBtn("comments", e.id, "Comentarios (" + n + ")") + actBtn("shareImage", e.id, "Compartir imagen") + "</div>" +
+        (S.off === 0 ? '<p class="muted" style="text-align:center">' + esc(nextChangeLabel()) + "</p>" : "") +
       "</div>";
   }
 
@@ -326,16 +421,6 @@
         }).join("") : "") +
       "</div>";
   }
-function themePickerHtml() {
-    var cur = ST.theme();
-    var themes = [["dark", "Nocturno"], ["oled", "OLED"], ["sepia", "Papel cálido"]];
-    return '<div class="surface stack"><h3>Apariencia</h3>' +
-      '<div class="chips" role="group" aria-label="Tema visual">' +
-      themes.map(function (it) {
-        return '<button class="chip" data-act="setTheme" data-id="' + it[0] + '" aria-pressed="' + (it[0] === cur) + '">' + esc(it[1]) + "</button>";
-      }).join("") +
-      "</div></div>";
-  }
 
   function renderLibrary() {
     var saved = ST.saved().reverse().map(entryById).filter(Boolean);
@@ -366,26 +451,114 @@ function themePickerHtml() {
     $("#view-library").innerHTML =
       '<div class="stack"><div class="chips nowrap-scroll" role="group" aria-label="Biblioteca">' + chipsHtml(tabs, S.lib, "lib") + "</div>" + body + "</div>";
   }
-  
+    /* ---------- Ajustes ---------- */
+
+  function switchRow(key, label, hint, on) {
+    return '<label class="switch"><span class="switch__text">' + esc(label) + '<span class="field__hint">' + esc(hint) + "</span></span>" +
+      '<input type="checkbox" role="switch" data-pref="' + key + '"' + (on ? " checked" : "") + "></label>";
+  }
+
+  function chipRow(label, key, options, current) {
+    return '<div class="field"><span class="field__label">' + esc(label) + '</span>' +
+      '<div class="chips nowrap-scroll" role="group" aria-label="' + esc(label) + '">' +
+      options.map(function (o) {
+        return '<button class="chip" data-act="setPref" data-id="' + key + ":" + o[0] + '" aria-pressed="' + (o[0] === current) + '">' + esc(o[1]) + "</button>";
+      }).join("") + "</div></div>";
+  }
+
+  function accountHtml() {
+    return '<div class="surface stack"><div class="row"><h3 class="grow">Cuenta y sincronización</h3>' +
+      '<span class="badge badge--quiet">Modo local · Sin sincronizar</span></div>' +
+      '<p class="muted">Todo vive en este dispositivo y funciona sin conexión. Con una cuenta (próximamente) podrás sincronizar entre dispositivos y publicar con tu perfil.</p>' +
+      '<button class="btn" data-act="account">Crear cuenta o iniciar sesión · Próximamente</button></div>';
+  }
+
+  function profileHtml() {
+    var p = ST.profile(), L = ST.LIMITS;
+    var locs = LOCATIONS.slice();
+    if (p.location && locs.indexOf(p.location) < 0) locs.push(p.location);   // valor importado fuera de la lista
+    return '<form class="surface form" data-form="profile" novalidate><h3>Perfil público de autor</h3>' +
+      '<div class="row"><span class="avatar" id="avatar" aria-hidden="true">' + esc(initials(p.signature)) + "</span>" +
+        '<div class="byline grow"><b id="prev-name">' + esc(p.signature) + '</b><span id="prev-handle">' + (p.handle ? "@" + esc(p.handle) : "Sin identificador") + "</span></div></div>" +
+      '<div class="field"><label for="inp-signature">Firma de autor</label>' +
+        '<input id="inp-signature" name="signature" maxlength="40" value="' + esc(p.signature === "Tú" ? "" : p.signature) + '" placeholder="Tu nombre o seudónimo" autocomplete="nickname"></div>' +
+      '<div class="field"><label for="inp-handle">Identificador (@usuario)</label>' +
+        '<input id="inp-handle" name="handle" maxlength="' + L.handle + '" value="' + esc(p.handle) + '" placeholder="usuario" autocapitalize="none" autocorrect="off" spellcheck="false">' +
+        '<span class="field__hint">3 a ' + L.handle + " caracteres: minúsculas, números y guion bajo. Será único cuando existan las cuentas; por ahora solo se guarda aquí.</span></div>" +
+      '<div class="field"><label for="inp-bio">Biografía breve</label>' +
+        '<textarea id="inp-bio" name="bio" class="textarea--short" maxlength="' + L.bio + '">' + esc(p.bio) + "</textarea>" +
+        '<span class="counter" id="bio-count">' + p.bio.length + "/" + L.bio + "</span></div>" +
+      '<div class="field"><label for="inp-location">País (opcional)</label><select id="inp-location" name="location">' +
+        locs.map(function (c) { return '<option value="' + esc(c) + '"' + (p.location === c ? " selected" : "") + ">" + esc(c || "Prefiero no compartir mi país") + "</option>"; }).join("") +
+      "</select>" +
+      '<span class="field__hint">Solo se guarda el país, nunca tu ciudad ni tu ubicación exacta. Cuando haya cuentas, se mostrará únicamente si eliges uno.</span></div>' +
+      '<button class="btn btn--primary" type="submit" id="btn-profile">Guardar perfil</button></form>';
+  }
+
+  function readingHtml() {
+    var cur = ST.theme(), pr = ST.prefs();
+    var themes = THEMES.map(function (t) {
+      return '<button class="theme-opt" data-act="setTheme" data-id="' + t[0] + '" aria-pressed="' + (t[0] === cur) + '">' +
+        '<span class="swatch" aria-hidden="true">' + t[2].map(function (c) { return '<i style="background:' + c + '"></i>'; }).join("") + "</span>" +
+        "<span>" + esc(t[1]) + "</span></button>";
+    }).join("");
+    return '<div class="surface stack"><h3>Lectura y escritura</h3>' +
+      '<div class="field"><span class="field__label">Apariencia</span><div class="theme-grid" role="group" aria-label="Tema visual">' + themes + "</div></div>" +
+      chipRow("Tamaño de letra de lectura", "fontSize", FONT_OPTS, pr.fontSize) +
+      '<p class="post__text">La lectura se ajusta a tu medida.</p>' +
+      chipRow("Visibilidad al crear un escrito", "defaultVisibility", VIS_OPTS, pr.defaultVisibility) + "</div>" +
+      chipRow("Cambio de la lectura de Hoy", "dailyFreq", FREQ_OPTS, String(pr.dailyFreq)) +
+      '<p class="field__hint">' + esc(FREQ_HINT[pr.dailyFreq]) + "</p>" +
+    '</div>';
+  }
+
+  function privacyHtml() {
+    var pv = ST.privacy(), blocked = ST.blocked();
+    var list = blocked.length
+      ? blocked.map(function (b) {
+          return '<div class="row"><span class="grow">' + esc(b.name) + ' <span class="muted">· ' + (b.kind === "blocked" ? "bloqueado" : "silenciado") + "</span></span>" +
+            actBtn("unblock", b.id, "Quitar") + "</div>";
+        }).join("")
+      : '<p class="muted">No has silenciado ni bloqueado a nadie. Cuando haya comunidad con cuentas, podrás gestionarlo desde aquí.</p>';
+    return '<div class="surface stack"><h3>Privacidad y moderación</h3>' +
+      switchRow("allowComments", "Permitir comentarios en mis escritos públicos", "Si lo apagas, tus escritos se leen sin formulario de comentarios.", pv.allowComments) +
+      switchRow("dailyEligible", "Permitir que mis textos sean destacados en Hoy", "Si lo apagas, tus textos salen de la rotación de Hoy.", pv.dailyEligible) +
+      '<div class="stack"><span class="field__label">Autores silenciados y bloqueados</span>' + list + "</div></div>";
+  }
+
+  function dataHtml() {
+    var es = ST.entries(), pub = es.filter(function (e) { return e.visibility === "public"; }).length;
+    var last = ST.lastBackup();
+    var stats = [["Publicados", pub], ["Borradores", es.length - pub], ["Guardados", ST.saved().length], ["Comentarios", ST.comments().length], ["Temas", ST.topics().length]];
+    return '<div class="surface stack"><h3>Respaldo y control de datos</h3>' +
+      '<div class="stats">' + stats.map(function (s) { return '<div class="stat"><b>' + s[1] + "</b><span>" + s[0] + "</span></div>"; }).join("") + "</div>" +
+      '<p class="muted">Último respaldo: ' + (last ? esc(new Date(last).toLocaleDateString("es-DO", { day: "numeric", month: "short", year: "numeric" })) : "nunca") +
+      ". Al importar, el archivo se suma a lo que ya tienes en este dispositivo.</p>" +
+      '<button class="btn btn--primary" data-act="export">Exportar respaldo</button>' +
+      '<button class="btn" data-act="import">Importar respaldo</button>' +
+      '<button class="btn btn--text btn--danger" data-act="resetData">Restablecer datos locales…</button></div>';
+  }
+
+  function resetPanelHtml() {
+    return '<form class="form" data-form="reset">' +
+      "<p>Se borrarán de este dispositivo tus escritos, borradores, comentarios, temas y guardados. El catálogo de Verba no se toca. No se puede deshacer.</p>" +
+      '<button class="btn" type="button" data-act="export">Descargar un respaldo antes</button>' +
+      '<label class="check"><input type="checkbox" name="profile"><span>También restablecer perfil, apariencia y preferencias</span></label>' +
+      '<div class="field"><label for="r-word">Escribe ' + RESET_WORD + ' para confirmar</label><input id="r-word" name="word" autocomplete="off" autocapitalize="characters"></div>' +
+      '<button class="btn btn--primary btn--warn" type="submit" id="r-go" disabled>Restablecer datos locales</button></form>';
+  }
+
+  function syncProfilePreview() {
+    var s = $("#inp-signature"), h = $("#inp-handle");
+    if (!s || !h) return;
+    var name = s.value.trim() || "Tú";
+    $("#avatar").textContent = initials(name);
+    $("#prev-name").textContent = name;
+    $("#prev-handle").textContent = h.value ? "@" + h.value : "Sin identificador";
+  }
 
   function renderSettings() {
-    $("#view-settings").innerHTML =
-      '<div class="stack">' +
-      '<div class="surface stack"><h3>Perfil</h3>' +
-      '<p class="muted">Tu firma aparece al publicar escritos o comentarios. Tu país es opcional y sirve para el reconocimiento local y nacional.</p>' +
-      '<input class="input" id="inp-signature" type="text" maxlength="40" value="' + esc(ST.signature()) + '" placeholder="Tu nombre o seudónimo">' +
-      '<select class="input" id="inp-location">' +
-      ["", "República Dominicana", "Argentina", "Bolivia", "Chile", "Colombia", "Costa Rica", "Cuba", "Ecuador", "El Salvador", "España", "Estados Unidos", "Guatemala", "Honduras", "México", "Nicaragua", "Panamá", "Paraguay", "Perú", "Puerto Rico", "Uruguay", "Venezuela", "Otro país"].map(function (c) {
-        return '<option value="' + esc(c) + '"' + (ST.location() === c ? " selected" : "") + ">" + esc(c || "Prefiero no compartir mi país") + "</option>";
-      }).join("") +
-      '</select>' +
-      '<button class="btn btn--primary" data-act="saveProfile">Guardar perfil</button></div>' +
-      themePickerHtml() +
-      '<div class="surface stack"><h3>Respaldo</h3>' +
-      '<p class="muted">Guarda tus escritos, comentarios, temas y guardados en un archivo .json. Al importarlo, se suma a lo que ya tienes en este dispositivo.</p>' +
-      '<button class="btn btn--primary" data-act="export">Exportar respaldo</button>' +
-      '<button class="btn" data-act="import">Importar respaldo</button></div>' +
-      '</div>';
+    $("#view-settings").innerHTML = '<div class="stack">' + accountHtml() + profileHtml() + readingHtml() + privacyHtml() + dataHtml() + "</div>";
   }
   var RENDER = { today: renderToday, community: renderCommunity, tertulia: renderTertulia, library: renderLibrary, settings: renderSettings};
 
@@ -432,15 +605,18 @@ function themePickerHtml() {
   function closePanel() {
     S.panel = null;
     S.replyTo = null;
+    if (S.share) { if (S.share.url) URL.revokeObjectURL(S.share.url); S.share = null; }
     $("#panel").hidden = true;
     RENDER[S.view]();
     if (S.opener && document.body.contains(S.opener)) S.opener.focus();
   }
 
-  function commentsPanel(entryId) {
+    function commentsPanel(entryId) {
     var e = entryById(entryId);
     if (!e) return { title: "Comentarios", html: '<p class="empty">Esta lectura ya no existe.</p>' };
-    return { title: "Comentarios", html: entryCard(e, { bare: true }) + threadHtml("entry", e.id, false) };
+    var off = e.publishedBy === LOCAL && !ST.privacy().allowComments
+      ? "Los comentarios están desactivados en tus escritos (Ajustes › Privacidad)." : false;
+    return { title: "Comentarios", html: entryCard(e, { bare: true }) + threadHtml("entry", e.id, off) };
   }
 
   /* ---------- Formularios ---------- */
@@ -499,6 +675,128 @@ function themePickerHtml() {
 
   function val(fd, key) { return String(fd.get(key) || "").trim(); }
 
+    /* ---------- Compartir como imagen ---------- */
+
+  function wrapLines(ctx, text, maxW) {
+    var out = [];
+    String(text).split("\n").forEach(function (para) {
+      if (!para.trim()) { out.push(""); return; }
+      var line = "";
+      para.split(/\s+/).forEach(function (w) {
+        var test = line ? line + " " + w : w;
+        if (line && ctx.measureText(test).width > maxW) { out.push(line); line = w; } else line = test;
+      });
+      out.push(line);
+    });
+    return out;
+  }
+
+  function ensureFonts() {
+    if (!document.fonts || !document.fonts.load) return Promise.resolve();
+    return Promise.all([
+      document.fonts.load("600 40px Fraunces"),
+      document.fonts.load("400 40px Literata"),
+      document.fonts.load('400 30px "Instrument Sans"')
+    ]).catch(function () {});
+  }
+
+  function drawShareCard(e, styleId, format) {
+    var c = SHARE_COLORS[styleId] || SHARE_COLORS.dark;
+    var size = SIZES[format] || SIZES.square, W = size[0], H = size[1];
+    var cv = document.createElement("canvas");
+    cv.width = W; cv.height = H;
+    var ctx = cv.getContext("2d");
+    var M = 100, maxW = W - 2 * M;
+
+    ctx.fillStyle = c.bg;
+    ctx.fillRect(0, 0, W, H);
+
+    /* Comilla decorativa */
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = c.accent;
+    ctx.globalAlpha = 0.6;
+    ctx.font = "600 200px Fraunces, Literata, Georgia, serif";
+    ctx.fillText("\u201C", M - 8, M + 150);
+    ctx.globalAlpha = 1;
+
+    /* Texto: baja el tamaño hasta que quepa */
+    var areaTop = M + 130, areaBottom = H - M - 60, authorH = 170;
+    var maxTextH = areaBottom - areaTop - authorH;
+    var fs = format === "story" ? 84 : 76, lh, lines;
+    while (true) {
+      ctx.font = "400 " + fs + "px Literata, Georgia, serif";
+      lh = Math.round(fs * 1.4);
+      lines = wrapLines(ctx, e.text, maxW);
+      if (lines.length * lh <= maxTextH || fs <= 28) break;
+      fs -= 2;
+    }
+    var maxLines = Math.max(1, Math.floor(maxTextH / lh));
+    if (lines.length > maxLines) {
+      lines = lines.slice(0, maxLines);
+      lines[maxLines - 1] = lines[maxLines - 1].replace(/[\s.,;:!?]+$/, "") + "\u2026";
+    }
+
+    var y = areaTop + Math.max(0, (areaBottom - areaTop - (lines.length * lh + authorH)) / 2);
+    ctx.textBaseline = "top";
+    ctx.fillStyle = c.ink;
+    lines.forEach(function (ln) { ctx.fillText(ln, M, y); y += lh; });
+
+    /* Separador, autor y fuente */
+    y += 28;
+    ctx.fillStyle = c.soft;
+    ctx.globalAlpha = 0.45;
+    ctx.font = "500 34px Fraunces, Georgia, serif";
+    ctx.fillText("\u00B7  \u00B7  \u00B7", M, y);
+    ctx.globalAlpha = 1;
+    y += 56;
+    ctx.fillStyle = c.ink;
+    ctx.font = "600 40px Fraunces, Georgia, serif";
+    ctx.fillText(e.authorName, M, y, maxW);
+    y += 52;
+    var sub = [e.title, e.source].filter(Boolean).join(" \u00B7 ");
+    if (sub) {
+      ctx.fillStyle = c.soft;
+      ctx.font = '400 30px "Instrument Sans", system-ui, sans-serif';
+      ctx.fillText(sub, M, y, maxW);
+    }
+
+    /* Marca */
+    ctx.textBaseline = "alphabetic";
+    ctx.globalAlpha = 0.7;
+    ctx.fillStyle = c.soft;
+    ctx.font = "600 34px Fraunces, Georgia, serif";
+    ctx.fillText("Verba", M, H - M + 10);
+    ctx.globalAlpha = 1;
+    return cv;
+  }
+
+  function updateSharePreview() {
+    var s = S.share, e = s && entryById(s.id);
+    if (!e) return;
+    var seq = ++s.seq;
+    ensureFonts().then(function () {
+      drawShareCard(e, s.style, s.format).toBlob(function (blob) {
+        if (!blob || S.share !== s || seq !== s.seq) return;   // llegó tarde o se cerró el panel
+        if (s.url) URL.revokeObjectURL(s.url);
+        s.blob = blob;
+        s.url = URL.createObjectURL(blob);
+        var img = $("#share-img");
+        if (img) img.src = s.url;
+      }, "image/png");
+    });
+  }
+
+  function sharePanelHtml() {
+    var s = S.share;
+    var styles = Object.keys(SHARE_COLORS).map(function (k) { return [k, SHARE_COLORS[k].name]; });
+    return '<div class="stack">' +
+      '<div class="share-preview"><img id="share-img" alt="Vista previa de la imagen"' + (s.url ? ' src="' + s.url + '"' : "") + "></div>" +
+      '<div class="chips nowrap-scroll" role="group" aria-label="Estilo">' + chipsHtml(styles, s.style, "shareStyle") + "</div>" +
+      '<div class="chips" role="group" aria-label="Formato">' + chipsHtml(FORMATS, s.format, "shareFormat") + "</div>" +
+      '<button class="btn btn--primary" data-act="shareDo">Compartir</button>' +
+      '<button class="btn" data-act="shareSave">Descargar imagen</button></div>';
+  }
+
   var FORMS = {
     entry: function (form, fd) {
       var text = val(fd, "text");
@@ -551,6 +849,28 @@ function themePickerHtml() {
       closePanel();
       setView("tertulia");
       toast("Tema abierto");
+    },
+    profile: function (form, fd) {
+      var handle = ST.normalizeHandle(val(fd, "handle"));
+      if (!ST.isValidHandle(handle)) { toast("El identificador necesita al menos 3 caracteres"); form.elements.handle.focus(); return; }
+      if (!ST.setProfile({ signature: val(fd, "signature"), handle: handle, bio: val(fd, "bio"), location: val(fd, "location") })) { toast("No se pudo guardar el perfil"); return; }
+      renderSettings();
+      var b = $("#btn-profile");
+      if (b) {
+        b.textContent = "Guardado ✓";
+        setTimeout(function () { var x = $("#btn-profile"); if (x) x.textContent = "Guardar perfil"; }, 1800);
+      }
+      toast("Perfil guardado");
+    },
+
+    reset: function (form, fd) {
+      if (val(fd, "word").toUpperCase() !== RESET_WORD) { toast("Escribe " + RESET_WORD + " para confirmar"); return; }
+      ST.resetLocal({ profile: fd.get("profile") === "on" });
+      S.off = 0; S.topicId = null; S.replyTo = null; S.lib = "saved";
+      applyTheme(ST.theme());
+      applyReading();
+      closePanel();
+      toast("Datos locales restablecidos");
     }
   };
 
@@ -566,7 +886,9 @@ function themePickerHtml() {
     a.click();
     a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    ST.markBackup();
     toast("Respaldo exportado");
+    if (S.view === "settings" && !S.panel) renderSettings();   // no re-renderizar con el panel abierto: borraría lo escrito
   }
 
   var ACT = {
@@ -575,21 +897,54 @@ function themePickerHtml() {
       refresh();
       toast("Tema actualizado");
     },
-    saveProfile: function () {
-      var sig = $("#inp-signature");
-      var loc = $("#inp-location");
-      if (sig) ST.setSignature(sig.value);
-      if (loc) ST.setLocation(loc.value);
-      refresh();
-      toast("Perfil guardado");
-    },
     prev: function () { S.off--; renderToday(); },
     next: function () { S.off++; renderToday(); },
     save: function (id) { ST.toggleSaved(id); refresh(); },
     copy: function (id) { var e = entryById(id); if (e) copyText(e.text + "\n— " + sig(e)); },
     comments: function (id) { openPanel(function () { return commentsPanel(id); }); },
     propose: function () { openEntryForm(null, { visibility: "public", daily: true }); },
-    newEntry: function () { openEntryForm(null, { visibility: "private" }); },
+    newEntry: function () { openEntryForm(null, { visibility: ST.prefs().defaultVisibility }); },
+    setPref: function (id) {
+      var p = String(id).split(":"), o = {};
+      o[p[0]] = p[1];
+      ST.setPrefs(o);
+      applyReading();
+      if (p[0] === "dailyFreq") { S.off = 0; toast("Hoy cambiará " + p[1] + (p[1] === "1" ? " vez" : " veces") + " al día"); }
+      refresh();
+    },
+    shareImage: function (id) {
+      S.share = { id: id, style: ST.theme(), format: "square", seq: 0, url: "", blob: null };
+      openPanel(function () { return { title: "Compartir como imagen", html: sharePanelHtml() }; });
+      updateSharePreview();
+    },
+    shareStyle: function (id) { if (!S.share) return; S.share.style = id; showPanel(false); updateSharePreview(); },
+    shareFormat: function (id) { if (!S.share) return; S.share.format = id; showPanel(false); updateSharePreview(); },
+    shareSave: function () {
+      var s = S.share;
+      if (!s || !s.url) { toast("La imagen aún se está preparando"); return; }
+      var a = document.createElement("a");
+      a.href = s.url;
+      a.download = "verba-" + new Date().toISOString().slice(0, 10) + ".png";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast("Imagen guardada");
+    },
+    shareDo: function () {
+      var s = S.share;
+      if (!s || !s.blob) { toast("La imagen aún se está preparando"); return; }
+      var file = new File([s.blob], "verba.png", { type: "image/png" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file], title: "Verba" }).catch(function (err) {
+          if (err && err.name !== "AbortError") toast("No se pudo compartir");
+        });
+      } else {
+        ACT.shareSave();
+      }
+    },
+    account: function () { toast("La sincronización llega en la Etapa 2. Mientras tanto, tu respaldo .json protege tus datos."); },
+    unblock: function (id) { ST.unblock(id); refresh(); toast("Quitado de la lista"); },
+    resetData: function () { openPanel(function () { return { title: "Restablecer datos locales", html: resetPanelHtml() }; }); },
     publish: function () { openEntryForm(null, { visibility: "public" }); },
     edit: function (id) {
       var e = ST.entries().filter(function (x) { return x.id === id; })[0];
@@ -635,12 +990,28 @@ function themePickerHtml() {
     FORMS[f.dataset.form](f, new FormData(f));
   });
 
-  document.addEventListener("change", function (ev) {
-    if (ev.target.name === "visibility" && ev.target.form) syncEntryForm(ev.target.form);
+    document.addEventListener("change", function (ev) {
+    var t = ev.target;
+    if (t.name === "visibility" && t.form) syncEntryForm(t.form);
+    if (t.dataset && t.dataset.pref) {
+      var o = {};
+      o[t.dataset.pref] = t.checked;
+      ST.setPrivacy(o);
+      toast("Preferencia guardada");
+    }
   });
 
   document.addEventListener("input", function (ev) {
-    if (ev.target.id === "search") { S.query = ev.target.value; renderFeed(); }
+    var t = ev.target;
+    if (t.id === "search") { S.query = t.value; renderFeed(); }
+    else if (t.id === "inp-bio") { $("#bio-count").textContent = t.value.length + "/" + ST.LIMITS.bio; }
+    else if (t.id === "inp-handle") {
+      var n = ST.normalizeHandle(t.value);
+      if (n !== t.value) t.value = n;
+      syncProfilePreview();
+    }
+    else if (t.id === "inp-signature") syncProfilePreview();
+    else if (t.id === "r-word") $("#r-go").disabled = t.value.trim().toUpperCase() !== RESET_WORD;
   });
 
   document.addEventListener("keydown", function (ev) {
@@ -673,6 +1044,10 @@ function themePickerHtml() {
       }
       refresh();
     }, function () { toast("No se pudo leer el archivo"); }).then(function () { input.value = ""; });
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && S.view === "today" && S.off === 0 && !S.panel) renderToday();
+  });
   });
 
   /* ---------- Inicio ---------- */
@@ -680,6 +1055,7 @@ function themePickerHtml() {
   ST.onError(function () { toast("No se pudo guardar en este dispositivo"); });
   ST.init(D);
   document.documentElement.setAttribute("data-theme" , ST.theme());
+  applyReading();
   setView("today");
 
   if ("serviceWorker" in navigator) {

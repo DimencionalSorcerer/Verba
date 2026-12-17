@@ -27,7 +27,8 @@
 
   var LIMITS = {
     text: 2000, title: 120, name: 80, source: 120,
-    tag: 24, tags: 8, comment: 1000, topicTitle: 140, topicPrompt: 500, id: 80
+    tag: 24, tags: 8, comment: 1000, topicTitle: 140, topicPrompt: 500, id: 80,
+    bio: 160, handle: 20
   };
 
   var D = null;                       // Verba.data (se asigna en init)
@@ -147,6 +148,41 @@
     });
     return out;
   }
+    /* ---------- Perfil, preferencias y privacidad (viven en state.meta) ---------- */
+
+  var FONT_SIZES = ["compact", "standard", "wide"];
+  var THEME_IDS = ["dark", "oled", "sepia", "amber", "forest", "ink"];
+  var HANDLE_MIN = 3;
+
+  function normalizeHandle(v) {
+    return String(v == null ? "" : v).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, LIMITS.handle);
+  }
+  function cleanBio(v) { return str(v, LIMITS.bio * 2).replace(/\s*\n+\s*/g, " ").slice(0, LIMITS.bio); }
+    function cleanPrefs(p) {
+    p = p && typeof p === "object" ? p : {};
+    var f = parseInt(p.dailyFreq, 10);
+    return {
+      fontSize: FONT_SIZES.indexOf(p.fontSize) > -1 ? p.fontSize : "standard",
+      defaultVisibility: p.defaultVisibility === "public" ? "public" : "private",
+      dailyFreq: f === 2 || f === 3 ? f : 1
+    };
+  }
+  function cleanPrivacy(p) {
+    p = p && typeof p === "object" ? p : {};
+    return { allowComments: p.allowComments !== false, dailyEligible: p.dailyEligible !== false };
+  }
+  function cleanBlocked(list) {
+    var seen = {}, out = [];
+    (Array.isArray(list) ? list : []).forEach(function (b) {
+      if (!b || typeof b !== "object") return;
+      var id = str(b.id, LIMITS.id);
+      if (!id || seen[id]) return;
+      seen[id] = true;
+      out.push({ id: id, name: str(b.name, LIMITS.name) || "Autor", kind: b.kind === "blocked" ? "blocked" : "muted" });
+    });
+    return out.slice(0, 200);
+  }
 
   /* Valida una lista completa y descarta duplicados por id. */
   function cleanList(list, fn) {
@@ -260,14 +296,72 @@
       state.meta.location = str(loc, 80);
       persist("meta");
     },
+        /* Perfil público (forma de la futura tabla profiles) */
+    profile: function () {
+      return {
+        signature: api.signature(),
+        handle: normalizeHandle(state.meta.handle),
+        bio: cleanBio(state.meta.bio),
+        location: str(state.meta.location, 80)
+      };
+    },
+    normalizeHandle: normalizeHandle,
+    isValidHandle: function (h) { return h === "" || (h.length >= HANDLE_MIN && h === normalizeHandle(h)); },
+    /** Devuelve el perfil guardado, o null (sin escribir nada) si el handle no es válido. */
+    setProfile: function (f) {
+      f = f || {};
+      if (has(f, "handle") && !api.isValidHandle(normalizeHandle(f.handle))) return null;
+      if (has(f, "signature")) state.meta.signature = str(f.signature, LIMITS.name) || "Tú";
+      if (has(f, "handle")) state.meta.handle = normalizeHandle(f.handle);
+      if (has(f, "bio")) state.meta.bio = cleanBio(f.bio);
+      if (has(f, "location")) state.meta.location = str(f.location, 80);
+      persist("meta");
+      return api.profile();
+    },
+
+    /* Preferencias de lectura y escritura */
+    prefs: function () { return cleanPrefs(state.meta.prefs); },
+    setPrefs: function (f) { state.meta.prefs = cleanPrefs(Object.assign({}, api.prefs(), f)); persist("meta"); return api.prefs(); },
+
+    /* Privacidad */
+    privacy: function () { return cleanPrivacy(state.meta.privacy); },
+    setPrivacy: function (f) { state.meta.privacy = cleanPrivacy(Object.assign({}, api.privacy(), f)); persist("meta"); return api.privacy(); },
+
+    /* Autores silenciados / bloqueados (vacío en Etapa 1; la UI aún no ofrece cómo añadir) */
+    blocked: function () { return cleanBlocked(state.meta.blocked); },
+    block: function (id, name, kind) {
+      state.meta.blocked = cleanBlocked(api.blocked().concat([{ id: id, name: name, kind: kind }]));
+      persist("meta");
+    },
+    unblock: function (id) {
+      state.meta.blocked = api.blocked().filter(function (b) { return b.id !== id; });
+      persist("meta");
+    },
+
+    /* Último respaldo exportado */
+    markBackup: function () { state.meta.lastBackupAt = new Date().toISOString(); persist("meta"); },
+    lastBackup: function () {
+      var v = state.meta.lastBackupAt;
+      return typeof v === "string" && !isNaN(Date.parse(v)) ? v : "";
+    },
+
+    /** Borra escritos, comentarios, temas y guardados. Con {profile:true} también perfil y preferencias.
+        Mantiene meta.migrated para que las claves antiguas ("mine", "fav2") no se reimporten. */
+    resetLocal: function (opts) {
+      state.entries = []; state.comments = []; state.topics = []; state.saved = [];
+      ["entries", "comments", "topics", "saved"].forEach(function (n) { persist(n); });
+      if (opts && opts.profile) state.meta = {};
+      state.meta.migrated = true;
+      persist("meta");
+    },
     
-    /* Tema visual ("dark" | "oled" | "sepia") */
-    theme: function () {
+    /* Tema visual ("dark" | "oled" | "sepia" | "amber" | "forest" | "ink") */
+        theme: function () {
       var t = state.meta && state.meta.theme;
-      return (t === "oled" || t === "sepia" || t === "dark") ? t : "dark";
+      return THEME_IDS.indexOf(t) > -1 ? t : "dark";
     },
     setTheme: function (theme) {
-      var next = (theme === "oled" || theme === "sepia" || theme === "dark") ? theme : "dark";
+      var next = THEME_IDS.indexOf(theme) > -1 ? theme : "dark";
       state.meta.theme = next;
       persist("meta");
       return next;
@@ -356,6 +450,9 @@
         exportedAt: new Date().toISOString(),
         signature: api.signature(),
         theme: api.theme(),
+        profile: api.profile(),
+        prefs: api.prefs(),
+        privacy: api.privacy(),
         entries: state.entries,
         comments: state.comments,
         topics: state.topics,
@@ -381,6 +478,16 @@
         if (state.saved.indexOf(id) === -1) { state.saved.push(id); result.saved++; }
       });
       if (data.signature && !state.meta.signature) state.meta.signature = str(data.signature, LIMITS.name);
+            var m = state.meta, pf = data.profile && typeof data.profile === "object" ? data.profile : null;
+      if (pf) {
+        var h = normalizeHandle(pf.handle);
+        if (!m.handle && h && api.isValidHandle(h)) m.handle = h;
+        if (!m.bio && pf.bio) m.bio = cleanBio(pf.bio);
+        if (!m.location && pf.location) m.location = str(pf.location, 80);
+        if (!m.signature && pf.signature) m.signature = str(pf.signature, LIMITS.name);
+      }
+      if (data.prefs && !m.prefs) m.prefs = cleanPrefs(data.prefs);
+      if (data.privacy && !m.privacy) m.privacy = cleanPrivacy(data.privacy);
 
       persist("entries"); persist("comments"); persist("topics"); persist("saved"); persist("meta");
       return result;

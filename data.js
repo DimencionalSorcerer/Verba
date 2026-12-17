@@ -118,7 +118,22 @@
     ["p-017", "b16", "Garcilaso de la Vega", "Soneto XXIII", "Coged de vuestra alegre primavera\nel dulce fruto, antes que el tiempo airado."],
     ["p-018", "b17", "José de Espronceda", "Canción del pirata", "Que es mi barco mi tesoro,\nque es mi dios la libertad."],
     ["p-019", "b18", "José Asunción Silva", "Nocturno", "Una noche, una noche toda llena de murmullos."],
-    ["p-020", "b19", "Lope de Vega", "Rimas", "Desmayarse, atreverse, estar furioso,\náspero, tierno, liberal, esquivo."]
+    ["p-020", "b19", "Lope de Vega", "Rimas", "Desmayarse, atreverse, estar furioso,\náspero, tierno, liberal, esquivo."],
+    ["p-021", "", "Antonio Machado", "A un olmo seco", "Al olmo viejo, hendido por el rayo\ny en su mitad podrido,\ncon las lluvias de abril y el sol de mayo\nalgunas hojas verdes le han salido."],
+    ["p-022", "", "Antonio Machado", "Retrato", "Mi infancia son recuerdos de un patio de Sevilla,\ny un huerto claro donde madura el limonero."],
+    ["p-023", "", "Gustavo Adolfo Bécquer", "Rima XXIII", "Por una mirada, un mundo;\npor una sonrisa, un cielo;\npor un beso... ¡yo no sé\nqué te diera por un beso!"],
+    ["p-024", "", "Gustavo Adolfo Bécquer", "Rima XXXVIII", "Los suspiros son aire y van al aire.\nLas lágrimas son agua y van al mar.\nDime, mujer: cuando el amor se olvida,\n¿sabes tú adónde va?"],
+    ["p-025", "", "Rubén Darío", "Cantos de vida y esperanza", "Yo soy aquel que ayer no más decía\nel verso azul y la canción profana,\nen cuya noche un ruiseñor había\nque era alondra de luz por la mañana."],
+    ["p-026", "", "José Martí", "Versos sencillos", "Yo soy un hombre sincero\nde donde crece la palma,\ny antes de morirme quiero\necharse mis versos del alma."],
+    ["p-027", "", "José Martí", "Dos patrias", "Dos patrias tengo yo: Cuba y la noche.\n¿O son una las dos?"],
+    ["p-028", "", "Jorge Manrique", "Coplas por la muerte de su padre", "Recuerde el alma dormida,\navive el seso y despierte,\ncontemplando\ncómo se pasa la vida,\ncómo se viene la muerte\ntan callando."],
+    ["p-029", "", "Fray Luis de León", "Oda a la vida retirada", "¡Qué descansada vida\nla del que huye el mundanal ruïdo,\ny sigue la escondida\nsenda por donde han ido\nlos pocos sabios que en el mundo han sido!"],
+    ["p-030", "", "San Juan de la Cruz", "Noche oscura", "En una noche oscura,\ncon ansias, en amores inflamada,\n¡oh dichosa ventura!,\nsalí sin ser notada,\nestando ya mi casa sosegada."],
+    ["p-031", "", "Santa Teresa de Jesús", "Vivo sin vivir en mí", "Vivo sin vivir en mí,\ny tan alta vida espero,\nque muero porque no muero."],
+    ["p-032", "", "Luis de Góngora", "Letrilla", "Ándeme yo caliente\ny ríase la gente."],
+    ["p-033", "", "Amado Nervo", "En paz", "Amé, fui amado, el sol acarició mi faz.\n¡Vida, nada me debes! ¡Vida, estamos en paz!"],
+    ["p-034", "", "José Hernández", "Martín Fierro", "Los hermanos sean unidos,\nporque esa es la ley primera;\ntengan unión verdadera\nen cualquier tiempo que sea,\nporque si entre ellos pelean\nlos devoran los de afuera."],
+    ["p-035", "", "Federico García Lorca", "Romance de la luna, luna", "La luna vino a la fragua\ncon su polisón de nardos.\nEl niño la mira, mira.\nEl niño la está mirando."]
   ];
 
   var PHILOSOPHY = [
@@ -146,7 +161,21 @@
     ["f-022", "b41", "René Descartes", "Discurso del método", "Pienso, luego existo."],
     ["f-023", "b42", "Voltaire", "Cándido", "Hay que cultivar nuestro jardín."],
     ["f-024", "b43", "Lao Tse", "Tao Te Ching", "Un viaje de mil millas comienza con el primer paso."],
-    ["f-025", "b44", "Confucio", "Analectas", "Aprender sin pensar es inútil; pensar sin aprender, peligroso."]
+    ["f-025", "b44", "Confucio", "Analectas", "Aprender sin pensar es inútil; pensar sin aprender, peligroso."],
+    ["f-026", "", "Séneca", "Sobre la brevedad de la vida", "Toda la vida hay que aprender a vivir."],
+    ["f-027", "", "Marco Aurelio", "Meditaciones", "La mejor venganza es no parecerse a quien te hizo daño."],
+    ["f-028", "", "Marco Aurelio", "Meditaciones", "Si no es correcto, no lo hagas; si no es verdad, no lo digas."],
+    ["f-029", "", "Epicteto", "Disertaciones", "Es imposible que alguien aprenda lo que cree que ya sabe."],
+    ["f-030", "", "Epicteto", "Disertaciones", "Primero dite a ti mismo qué quieres ser; después haz lo que tengas que hacer."],
+    ["f-031", "", "Aristóteles", "Política", "El ser humano es, por naturaleza, un animal social."],
+    ["f-032", "", "Confucio", "Analectas", "No hagas a otros lo que no quieras que te hagan a ti."],
+    ["f-033", "", "Michel de Montaigne", "Ensayos", "¿Qué sé yo?"],
+    ["f-034", "", "Baruch Spinoza", "Ética", "Todas las cosas excelentes son tan difíciles como raras."],
+    ["f-035", "", "Friedrich Nietzsche", "Así habló Zaratustra", "Hay que tener todavía caos dentro de sí para dar a luz una estrella danzante."],
+    ["f-036", "", "Immanuel Kant", "Fundamentación de la metafísica de las costumbres", "Obra de tal modo que uses la humanidad, tanto en tu persona como en la de cualquier otro, siempre como un fin y nunca solo como un medio."],
+    ["f-037", "", "René Descartes", "Discurso del método", "El buen sentido es la cosa mejor repartida del mundo."],
+    ["f-038", "", "Arthur Schopenhauer", "El mundo como voluntad y representación", "La vida oscila como un péndulo entre el dolor y el aburrimiento."],
+    ["f-039", "", "Blaise Pascal", "Pensamientos", "Toda la desgracia de los hombres viene de una sola cosa: no saber estar quietos en una habitación."]
   ];
 
   var QUOTES = [
@@ -161,7 +190,13 @@
     ["x-009", "b53", "Baltasar Gracián", "Oráculo manual", "Lo bueno, si breve, dos veces bueno."],
     ["x-010", "b54", "Santa Teresa de Jesús", "", "Nada te turbe, nada te espante, todo se pasa."],
     ["x-011", "b55", "Santiago Ramón y Cajal", "", "Todo hombre puede ser, si se lo propone, escultor de su propio cerebro."],
-    ["x-012", "b56", "Simón Bolívar", "Discurso de Angostura", "Moral y luces son nuestras primeras necesidades."]
+    ["x-012", "b56", "Simón Bolívar", "Discurso de Angostura", "Moral y luces son nuestras primeras necesidades."],
+    ["x-013", "", "Miguel de Cervantes", "Don Quijote de la Mancha", "Cada uno es artífice de su ventura."],
+    ["x-014", "", "Miguel de Cervantes", "Don Quijote de la Mancha", "La libertad, Sancho, es uno de los más preciosos dones que a los hombres dieron los cielos."],
+    ["x-015", "", "Miguel de Cervantes", "Don Quijote de la Mancha", "No es un hombre más que otro si no hace más que otro."],
+    ["x-016", "", "José Martí", "Discurso en Tampa, 1891", "Con todos, y para el bien de todos."],
+    ["x-017", "", "José Martí", "", "Patria es humanidad."],
+    ["x-018", "", "Antonio Machado", "Proverbios y cantares", "La verdad es la verdad, dígala Agamenón o su porquero."]
   ];
 
   var CATALOG = []
