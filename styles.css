@@ -189,22 +189,28 @@ summary:focus-visible {
 .view { min-height: 100%; }
 
 /* 4 · Pestañas ----------------------------------------------------------- */
-.tabs {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: var(--gap-1);
-  padding-top: var(--gap-1);
-  border-top: 1px solid var(--line);
-}
-
 .tab {
-  min-height: var(--tap);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 52px;
   border: 0;
   background: none;
   border-radius: var(--r-md);
   color: var(--soft);
-  font-size: var(--fs-sm);
+  font-size: 12px;
+}
+
+.tab svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .tab[aria-selected="true"] {
@@ -497,11 +503,14 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
   }
 
   .tab {
-    justify-content: flex-start;
-    text-align: left;
-    padding: 0 16px;
-    font-size: var(--fs-md);
-  }
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: var(--tap);
+  text-align: left;
+  padding: 0 16px;
+  font-size: var(--fs-md);
+}
 
   .views {
     grid-area: main;
@@ -636,8 +645,18 @@ h2, .app__brand, .post__title, .stat b, .avatar, .greeting__title {
 
 /* Tertulia: conversaciones con forma de globo, borde de acento y título en sans,
    para distinguirlas de las lecturas (serif, sin borde) de Comunidad. */
-.conv { display: flex; flex-direction: column; padding: 0; border-left: 3px solid var(--line); border-radius: 4px var(--r-lg) var(--r-lg) var(--r-lg); overflow: hidden; }
-.conv--hot { border-left-color: var(--accent); }
+.conv {
+  position: relative;
+  display: flex; flex-direction: column;
+  padding: 0;
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.conv::before {
+  content: ""; position: absolute; left: 0; top: 14px; bottom: 14px;
+  width: 3px; border-radius: 3px; background: var(--line);
+}
+.conv--hot::before { background: var(--accent); }
 .conv--detail { padding: var(--gap-3); gap: var(--gap-2); }
 .conv__main { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap-1); width: 100%; padding: 12px var(--gap-3) var(--gap-2); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .conv__top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-1); }
@@ -649,3 +668,46 @@ h2, .app__brand, .post__title, .stat b, .avatar, .greeting__title {
 .conv__stats b { color: var(--ink); font-weight: 600; }
 .conv__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-2); padding: 0 var(--gap-3); border-top: 1px solid var(--line); }
 .conv__foot .conv__stats { padding: var(--gap-2) 0; }
+
+/* .views: sin barra visible en móvil, fina en escritorio */
+.views { scrollbar-width: none; }
+.views::-webkit-scrollbar { display: none; }
+@media (min-width: 900px) {
+  .views { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+}
+
+/* Difuminado al borde para decir "hay más" */
+.chips--fade {
+  padding-right: 28px;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+          mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+
+.app[data-view="community"] .views,
+.app[data-view="library"] .views { padding-bottom: 80px; }
+
+:root { --fs-xs: 13px; }
+
+html[data-theme="sepia"] { --soft: #5a5047; --accent: #245e55; }  /* 5.1 → 6.1 y 4.6 → 5.8 */
+html[data-theme="ink"]   { --soft: #4a5468; }                     /* 4.9 → 6.1 */
+html[data-theme="dark"]  { --soft: #9fb0ba; }                     /* 6.0 → 7.1 */
+
+/* 17 · Estados vacíos y zona de peligro */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--gap-2);
+  text-align: center;
+  padding: 32px 18px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-md);
+}
+
+[data-act="resetData"] {
+  margin-top: var(--gap-3);
+  padding-top: var(--gap-3);
+  border-top: 1px solid var(--line);
+  min-height: var(--tap);
+  width: 100%;
+}

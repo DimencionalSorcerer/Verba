@@ -204,6 +204,8 @@
     var cls = (e.genres || []).map(function (g) { return labelOf(D.GENRES, g); }).concat((e.themes || []).map(function (t) { return labelOf(D.LIT_THEMES, t); }));
     var clsHtml = cls.length ? '<p class="post__class">' + esc(cls.join(" · ")) + "</p>" : "";
     var tagsHtml = (e.tags || []).length ? '<div class="post__tags tags">' + e.tags.map(function (t) { return '<span class="tag">#' + esc(t) + "</span>"; }).join("") + "</div>" : "";
+    var metaParts = cls.concat((e.tags || []).map(function (t) { return "#" + t; }));
+    var metaHtml = metaParts.length ? '<p class="post__class">' + esc(metaParts.join(" · ")) + "</p>" : "";
     var typeBadge = '<span class="badge badge--quiet">' + esc(labelOf(D.WRITING_TYPES, typeOf(e))) + "</span>";
     var title = e.title ? '<h3 class="post__title">' + esc(e.title) + "</h3>" : "";
 
@@ -216,7 +218,7 @@
         title +
         '<p class="post__text post__text--clamp">' + esc(e.text) + "</p>" +
         (more ? actBtn("comments", e.id, "Leer completo") : "") +
-        clsHtml + tagsHtml +
+        metaHtml +
         '<div class="post__foot post__foot--feed">' + likeBtn(e) +
           actBtn("comments", e.id, withCount("Comentarios", n)) +
           actBtn("save", e.id, withCount(saved ? "Guardado" : "Guardar", count)) +
@@ -242,7 +244,7 @@
       '<p class="post__text">' + esc(e.text) + "</p>" +
       '<div class="orn" aria-hidden="true"></div>' +
       '<p class="post__by">' + esc(by) + "</p>" +
-      clsHtml + tagsHtml + foot + "</article>";
+      metaHtml + foot + "</article>";
   }
 
   function chipsHtml(items, active, act) {
@@ -474,7 +476,7 @@
       '<div class="stack">' +
         '<div class="row"><label class="sr-only" for="search">Buscar por texto o autor</label>' +
           '<input id="search" type="search" class="grow" placeholder="Buscar por texto o autor" value="' + C.esc(F.q) + '">' + toggleBtn("cToggle", F.open, cCount(F)) + "</div>" +
-        '<div class="chips nowrap-scroll" role="group" aria-label="Ordenar escritos">' + fchips("cf", "order", C_ORDERS, F.order) + "</div>" +
+        '<div class="chips nowrap-scroll chips--fade" role="group" aria-label="Ordenar escritos">' + fchips("cf", "order", C_ORDERS, F.order) + "</div>" +
         panel + '<div id="cmeta" class="stack"></div><div class="feed" id="feed"></div>' +
       "</div>";
     renderFeed();
@@ -625,7 +627,7 @@
         '<p class="muted">Un espacio para preguntar, debatir y responder entre todos.</p>' +
         '<div class="row"><label class="sr-only" for="tsearch">Buscar conversaciones</label>' +
           '<input id="tsearch" type="search" class="grow" placeholder="Buscar conversaciones" value="' + C.esc(T.q) + '">' + toggleBtn("tToggle", T.open, tCount(T)) + "</div>" +
-        '<div class="chips nowrap-scroll" role="group" aria-label="Ordenar conversaciones">' + fchips("tf", "order", T_ORDERS, T.order) + "</div>" +
+        '<div class="chips nowrap-scroll chips--fade" role="group" aria-label="Ordenar conversaciones">' + fchips("tf", "order", T_ORDERS, T.order) + "</div>" +
         panel + '<div id="tmeta" class="stack"></div><div class="feed" id="convs"></div>' +
       "</div>";
     renderConvs();
@@ -646,18 +648,18 @@
     ];
     var body;
 
-    if (C.S.lib === "saved") {
+        if (C.S.lib === "saved") {
       body = saved.length
         ? '<div class="feed">' + saved.map(function (e) { return entryCard(e, null, counts); }).join("") + "</div>"
-        : '<p class="empty">Aún no guardas nada. Toca Guardar en cualquier lectura que te guste.</p>';
+        : '<div class="empty-state"><p><b>Aún no guardas nada</b></p><p class="muted">Toca Guardar en cualquier lectura que te guste.</p><button class="btn btn--sm" data-act="goToday">Ir a Hoy</button></div>';
     } else if (C.S.lib === "mine") {
       body = published.length
         ? '<div class="feed">' + published.map(function (e) { return entryCard(e, null, counts); }).join("") + "</div>"
-        : '<p class="empty">Todavía no has publicado ningún escrito. Usa el botón + para empezar.</p>';
+        : '<div class="empty-state"><p><b>Aún no has publicado nada</b></p><p class="muted">Lo que publiques aparecerá aquí.</p><button class="btn btn--sm" data-act="newEntry">Escribir algo</button></div>';
     } else {
       body = drafts.length
         ? '<div class="feed">' + drafts.map(function (e) { return entryCard(e, null, counts); }).join("") + "</div>"
-        : '<p class="empty">No tienes borradores guardados. Al escribir, elige visibilidad "Solo yo / Privado" para guardarlo aquí.</p>';
+        : '<div class="empty-state"><p><b>Sin borradores</b></p><p class="muted">Al escribir, elige visibilidad «Privado» para guardarlo aquí.</p><button class="btn btn--sm" data-act="newEntry">Escribir algo</button></div>';
     }
 
     C.$("#view-library").innerHTML =
@@ -777,7 +779,7 @@
   }
 
   function renderSettings() {
-    C.$("#view-settings").innerHTML = '<div class="stack">' + accountHtml() + profileHtml() + readingHtml() + privacyHtml() + dataHtml() + "</div>";
+    C.$("#view-settings").innerHTML = '<div class="stack">' + readingHtml() + profileHtml() + privacyHtml() + dataHtml() + accountHtml() + "</div>";
   }
 
   /* ---------- Paneles y formularios ---------- */

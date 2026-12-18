@@ -583,6 +583,7 @@
     comments: function (id) { openPanel(function () { return V.commentsPanel(id); }); },
     propose: function () { openEntryForm(null, { visibility: "public", daily: true }); },
     newEntry: function () { openEntryForm(null, { visibility: ST.prefs().defaultVisibility }); },
+    goToday: function () { setView("today"); },
     setPref: function (id) {
       var p = String(id).split(":"), o = {};
       o[p[0]] = p[1];
