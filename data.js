@@ -30,6 +30,10 @@
                                          Invariante: si no es "none", dailyCandidate es true y visibility es "public"
    @property {number}      savedCount    Cuántas personas la guardaron (la cuenta real llegará con el backend)
    @property {string[]}    tags          En minúsculas, sin "#"
+   @property {string=}     type          (v2) Tipo de escrito (WRITING_TYPES). Si falta, se deriva de "kind" con LEGACY_TYPE
+   @property {string[]=}   genres        (v2) Géneros literarios, hasta 3
+   @property {string[]=}   themes        (v2) Temáticas, hasta 3
+   @property {number=}     likeCount     (v2) Me gusta de otras personas (el propio va aparte, en storage)
 
    @typedef {Object} Comment          Comentario sobre una lectura o una tertulia; admite un nivel de respuestas.
    @property {string}      id
@@ -52,6 +56,9 @@
    @property {"open"|"closed"} status    "closed" conserva el hilo pero no admite comentarios nuevos
    @property {string[]}    entryIds      Lecturas relacionadas (Entry.id)
    @property {string[]}    tags
+   @property {string=}     type          (v2) Tipo de conversación (CONV_TYPES); vacío = "libre"
+   @property {string=}     theme         (v2) Categoría temática (CONV_THEMES)
+   @property {boolean=}    resolved      (v2) Marcada como resuelta por su autor
 
    @typedef {Object} User             Perfil mínimo; en local solo existe LOCAL_USER_ID.
    @property {string}      id
@@ -63,7 +70,7 @@
 
   var V = (root.Verba = root.Verba || {});
 
-  var SCHEMA_VERSION = 1;
+  var SCHEMA_VERSION = 2;
   var LOCAL_USER_ID = "u-local";            // el backend lo reemplazará por el id de la sesión
   var CATALOG_PUBLISHER = "verba";
   var CATALOG_DATE = "2026-12-01T00:00:00.000Z";
@@ -72,6 +79,34 @@
   var LEGACY_KIND = { p: "poem", f: "philosophy", x: "quote" };   // códigos "c" de la versión anterior
   var VISIBILITY = ["private", "public"];
   var DAILY_STATUS = ["none", "candidate", "featured"];
+
+  /* --------------------------------------------------------------------------
+     CLASIFICACIÓN (Etapa 2). Pares [clave, etiqueta]; la clave es lo que se guarda.
+     Comunidad: tipo de escrito (obligatorio en publicaciones nuevas), géneros y
+     temáticas (varios). Tertulia: tipo de conversación y categoría temática.
+     El campo antiguo "kind" no cambia: Hoy y «Compartir imagen» siguen usándolo.
+     -------------------------------------------------------------------------- */
+  var WRITING_TYPES = [["poesia", "Poesía"], ["relato", "Relato"], ["cuento", "Cuento"], ["microrrelato", "Microrrelato"],
+    ["reflexion", "Reflexión"], ["ensayo", "Ensayo"], ["carta", "Carta"], ["pensamiento", "Pensamiento"],
+    ["prosa", "Prosa"], ["diario", "Diario"], ["cronica", "Crónica"], ["experimental", "Experimental"]];
+  var GENRES = [["romance", "Romance"], ["drama", "Drama"], ["fantasia", "Fantasía"], ["ciencia-ficcion", "Ciencia ficción"],
+    ["terror", "Terror"], ["misterio", "Misterio"], ["filosofia", "Filosofía"], ["existencialismo", "Existencialismo"],
+    ["satira", "Sátira"], ["lirica", "Lírica"]];
+  var LIT_THEMES = [["amor", "Amor"], ["desamor", "Desamor"], ["duelo", "Duelo"], ["soledad", "Soledad"], ["identidad", "Identidad"],
+    ["esperanza", "Esperanza"], ["superacion", "Superación"], ["nostalgia", "Nostalgia"], ["sociedad", "Sociedad"], ["ciencia", "Ciencia"],
+    ["historia", "Historia"], ["psicologia", "Psicología"], ["educacion", "Educación"], ["etica", "Ética"], ["naturaleza", "Naturaleza"],
+    ["tiempo", "Tiempo"], ["memoria", "Memoria"]];
+  var CONV_TYPES = [["debate", "Debate"], ["pregunta", "Pregunta abierta"], ["reflexion-colectiva", "Reflexión colectiva"],
+    ["intercambio", "Intercambio de ideas"], ["recomendaciones", "Recomendaciones"], ["experiencias", "Experiencias"],
+    ["analisis", "Análisis"], ["libre", "Conversación libre"]];
+  var CONV_THEMES = [["literatura", "Literatura"], ["filosofia", "Filosofía"], ["ciencia", "Ciencia"], ["arte", "Arte"], ["historia", "Historia"],
+    ["sociedad", "Sociedad"], ["psicologia", "Psicología"], ["educacion", "Educación"], ["tecnologia", "Tecnología"],
+    ["experiencias-personales", "Experiencias personales"], ["cultura-general", "Cultura general"]];
+  /* Escritos anteriores sin "type": se muestran con el tipo equivalente (no se reescriben). */
+  var LEGACY_TYPE = { poem: "poesia", philosophy: "reflexion", quote: "pensamiento", reflection: "reflexion" };
+  /* Al elegir un tipo nuevo, "kind" (lo que usa Hoy) se deriva de él. */
+  var TYPE_KIND = { poesia: "poem", pensamiento: "quote" };   // el resto → "reflection"
+  var LEN_BOUNDS = { short: 200, medium: 500 };               // caracteres: corto ≤200 · mediano ≤500 · largo >500
 
   /* Construye una Entry del catálogo con los valores por defecto. */
   function catalogEntry(kind, row) {
@@ -217,88 +252,115 @@
     { id: "u-tomas",  name: "Tomás Villar" }
   ];
 
+  /* Atajos para escribir el mock sin repetir campos. */
+  function ME(id, kind, type, title, text, who, uid, date, o) {
+    o = o || {};
+    return { id: id, kind: kind, type: type, title: title, text: text, authorName: who, source: o.source || "", publishedBy: uid,
+      createdAt: date, visibility: o.vis || "public", dailyCandidate: !!o.cand, dailyStatus: o.status || "none",
+      savedCount: o.saves || 0, tags: o.tags || [], genres: o.genres || [], themes: o.themes || [], likeCount: o.likes || 0, isMock: true };
+  }
+  function MT(id, title, prompt, who, uid, date, type, theme, o) {
+    o = o || {};
+    return { id: id, title: title, prompt: prompt, authorName: who, publishedBy: uid, createdAt: date, visibility: "public",
+      status: "open", entryIds: o.entries || [], tags: o.tags || [], type: type, theme: theme, resolved: !!o.resolved, isMock: true };
+  }
+  function MC(id, topic, parent, who, uid, text, date, type) {
+    return { id: id, targetType: type || "topic", targetId: topic, parentId: parent, authorName: who, publishedBy: uid, text: text, createdAt: date, isMock: true };
+  }
+
   var MOCK_ENTRIES = [
-    {
-      id: "e-m01", kind: "poem", title: "Lo que dejó la lluvia",
-      text: "Llueve sobre la mesa donde no estás.\nEl café se enfría en su propia costumbre\ny yo aprendo, con paciencia de ventana,\nque esperar también es una forma de hablar.",
-      authorName: "Lucía Peña", source: "", publishedBy: "u-lucia",
-      createdAt: "2026-12-12T21:40:00.000Z", visibility: "public",
-      dailyCandidate: true, dailyStatus: "candidate", savedCount: 7, tags: ["lluvia", "ausencia"]
-    },
-    {
-      id: "e-m02", kind: "reflection", title: "Leer despacio",
-      text: "Descubrí que no leo para terminar, sino para quedarme un rato en la frase que me detuvo.\nHoy fue una sola línea y me bastó.",
-      authorName: "Andrés Rojas", source: "", publishedBy: "u-andres",
-      createdAt: "2026-12-14T13:05:00.000Z", visibility: "public",
-      dailyCandidate: true, dailyStatus: "featured", savedCount: 12, tags: ["lectura", "hábitos"]
-    },
-    {
-      id: "e-m03", kind: "quote", title: "",
-      text: "Las palabras que callamos también hacen ruido en la casa.",
-      authorName: "Marisol Báez", source: "", publishedBy: "u-marisol",
-      createdAt: "2026-12-13T09:20:00.000Z", visibility: "public",
-      dailyCandidate: false, dailyStatus: "none", savedCount: 3, tags: ["silencio"]
-    },
-    {
-      id: "e-m04", kind: "reflection", title: "Lo que sí depende de mí",
-      text: "Epicteto separa lo que puedo cambiar de lo que no. Hoy apliqué la idea a un examen: estudié lo que podía y dejé de repasar el resultado en la cabeza.",
-      authorName: "Tomás Villar", source: "Enquiridión", publishedBy: "u-tomas",
-      createdAt: "2026-12-10T18:15:00.000Z", visibility: "public",
-      dailyCandidate: true, dailyStatus: "candidate", savedCount: 5, tags: ["estoicismo", "estudio"]
-    },
-    {
-      id: "e-m05", kind: "reflection", title: "Para revisar mañana",
-      text: "Quiero volver sobre tres versos que me salieron torcidos. No hay prisa: algunos poemas necesitan dormir una noche.",
-      authorName: "Tú", source: "", publishedBy: LOCAL_USER_ID,
-      createdAt: "2026-12-15T10:00:00.000Z", visibility: "private",
-      dailyCandidate: false, dailyStatus: "none", savedCount: 0, tags: ["borrador"]
-    }
+    ME("e-m01", "poem", "poesia", "Lo que dejó la lluvia",
+      "Llueve sobre la mesa donde no estás.\nEl café se enfría en su propia costumbre\ny yo aprendo, con paciencia de ventana,\nque esperar también es una forma de hablar.",
+      "Lucía Peña", "u-lucia", "2026-12-12T21:40:00.000Z",
+      { cand: true, status: "candidate", saves: 7, likes: 18, tags: ["lluvia", "ausencia"], genres: ["lirica"], themes: ["desamor", "soledad"] }),
+    ME("e-m02", "reflection", "reflexion", "Leer despacio",
+      "Descubrí que no leo para terminar, sino para quedarme un rato en la frase que me detuvo.\nHoy fue una sola línea y me bastó.",
+      "Andrés Rojas", "u-andres", "2026-12-14T13:05:00.000Z",
+      { cand: true, status: "featured", saves: 12, likes: 24, tags: ["lectura", "hábitos"], themes: ["educacion"] }),
+    ME("e-m03", "quote", "pensamiento", "",
+      "Las palabras que callamos también hacen ruido en la casa.",
+      "Marisol Báez", "u-marisol", "2026-12-13T09:20:00.000Z",
+      { saves: 3, likes: 6, tags: ["silencio"], themes: ["soledad"] }),
+    ME("e-m04", "reflection", "reflexion", "Lo que sí depende de mí",
+      "Epicteto separa lo que puedo cambiar de lo que no. Hoy apliqué la idea a un examen: estudié lo que podía y dejé de repasar el resultado en la cabeza.",
+      "Tomás Villar", "u-tomas", "2026-12-10T18:15:00.000Z",
+      { source: "Enquiridión", cand: true, status: "candidate", saves: 5, likes: 9, tags: ["estoicismo", "estudio"], genres: ["filosofia"], themes: ["educacion", "superacion"] }),
+    ME("e-m05", "reflection", "diario", "Para revisar mañana",
+      "Quiero volver sobre tres versos que me salieron torcidos. No hay prisa: algunos poemas necesitan dormir una noche.",
+      "Tú", LOCAL_USER_ID, "2026-12-15T10:00:00.000Z", { vis: "private", tags: ["borrador"] }),
+    ME("e-m06", "reflection", "microrrelato", "Último tren",
+      "Dejó la maleta en el andén para que el tren la esperara. El tren no esperó. Años después, la maleta sigue ahí, esperándola a ella.",
+      "Tomás Villar", "u-tomas", "2026-12-16T08:10:00.000Z",
+      { saves: 6, likes: 15, tags: ["espera", "viajes"], genres: ["drama"], themes: ["desamor", "tiempo"] }),
+    ME("e-m07", "reflection", "carta", "Carta a quien fui",
+      "Querida yo de hace diez años: no te apures tanto. Las cosas que hoy te quitan el sueño se resolverán contigo o sin ti, pero casi nunca como imaginas. Guarda las cartas, las canciones y a quienes te quieren sin condiciones. Yo me ocupo del resto. Con cariño, la que sí llegó.",
+      "Marisol Báez", "u-marisol", "2026-12-15T19:30:00.000Z",
+      { saves: 9, likes: 21, tags: ["cartas", "tiempo"], themes: ["identidad", "memoria", "superacion"] }),
+    ME("e-m08", "reflection", "relato", "El faro sin barcos",
+      "Marta heredó un faro en una costa donde ya no pasaba ningún barco. Aun así, cada noche subía los ciento doce escalones y encendía la lámpara, porque su abuelo le había dicho que la luz no es para quien llega, sino para quien todavía no se ha ido.\nUna madrugada de tormenta, vio un punto diminuto en el mar. No era un barco: era una barca de remos con un niño que remaba sin saber hacia dónde. Marta no gritó ni bajó corriendo. Solo mantuvo la luz firme, sin parpadear, hasta que la barca tocó la arena.\n—¿Siempre estuvo encendido? —preguntó el niño.\n—Siempre —dijo ella, y por primera vez fue verdad.",
+      "Andrés Rojas", "u-andres", "2026-12-11T22:00:00.000Z",
+      { saves: 14, likes: 27, tags: ["faro", "noche"], genres: ["drama", "fantasia"], themes: ["soledad", "esperanza", "naturaleza"] }),
+    ME("e-m09", "reflection", "ensayo", "Contra la prisa",
+      "Vivimos como si leer rápido fuera leer mejor. Pero la prisa convierte los textos en trámites: se atraviesan, no se habitan. Un buen ensayo pide lo contrario, que uno se detenga a discutir con la frase, a releerla, a dudar. Quizá la lectura lenta sea una pequeña forma de resistencia en un tiempo que mide todo por minutos.",
+      "Lucía Peña", "u-lucia", "2026-12-09T16:45:00.000Z",
+      { saves: 8, likes: 12, tags: ["lectura", "ritmo"], genres: ["filosofia"], themes: ["tiempo", "sociedad"] }),
+    ME("e-m10", "reflection", "diario", "Martes, sin lluvia",
+      "Hoy no llovió y aun así me acordé de ti. Caminé hasta la esquina, compré pan y me dio por escribir esto antes de que se me olvidara el motivo.",
+      "Tomás Villar", "u-tomas", "2026-12-17T07:30:00.000Z",
+      { saves: 1, likes: 3, tags: ["cotidiano"], themes: ["nostalgia"] }),
+    ME("e-m11", "reflection", "cuento", "La biblioteca que olvidaba",
+      "En el pueblo de Almendra había una biblioteca que olvidaba un libro cada noche. Nadie sabía cuál hasta la mañana, cuando el estante amanecía con un hueco y el recuerdo del libro desaparecía también de la memoria de los lectores.\nLa bibliotecaria, doña Inés, empezó a copiar de memoria los títulos que quedaban. Descubrió que cada olvido dejaba una página en blanco al fondo de un cajón. Con los años reunió tantas que cosió con ellas un cuaderno enorme.\nCuando por fin lo abrió, las páginas ya no estaban vacías: contenían todo lo que el pueblo había olvidado, escrito con su propia letra.",
+      "Marisol Báez", "u-marisol", "2026-12-08T20:15:00.000Z",
+      { saves: 11, likes: 19, tags: ["pueblo", "libros"], genres: ["fantasia", "misterio"], themes: ["memoria", "historia"] })
   ];
 
   var MOCK_TOPICS = [
-    {
-      id: "t-m01",
-      title: "¿Sirve de algo un verso que todo el mundo cita?",
-      prompt: "Hay versos tan repetidos que ya casi no se leen. ¿Se desgastan con el uso o ganan algo cada vez que alguien los hace suyos?",
-      authorName: "Verba", publishedBy: CATALOG_PUBLISHER,
-      createdAt: "2026-12-08T12:00:00.000Z", visibility: "public", status: "open",
-      entryIds: ["p-001", "p-002"], tags: ["poesía", "lectura"]
-    },
-    {
-      id: "t-m02",
-      title: "¿La filosofía consuela o incomoda?",
-      prompt: "Unos la leen para calmarse; otros, para que algo se les mueva de sitio. ¿Qué esperas tú de ella?",
-      authorName: "Verba", publishedBy: CATALOG_PUBLISHER,
-      createdAt: "2026-12-11T12:00:00.000Z", visibility: "public", status: "open",
-      entryIds: ["f-002", "f-014"], tags: ["filosofía", "opinión"]
-    }
+    MT("t-m01", "¿Sirve de algo un verso que todo el mundo cita?",
+      "Hay versos tan repetidos que ya casi no se leen. ¿Se desgastan con el uso o ganan algo cada vez que alguien los hace suyos?",
+      "Verba", CATALOG_PUBLISHER, "2026-12-08T12:00:00.000Z", "debate", "literatura", { entries: ["p-001", "p-002"], tags: ["poesía", "lectura"] }),
+    MT("t-m02", "¿La filosofía consuela o incomoda?",
+      "Unos la leen para calmarse; otros, para que algo se les mueva de sitio. ¿Qué esperas tú de ella?",
+      "Verba", CATALOG_PUBLISHER, "2026-12-11T12:00:00.000Z", "debate", "filosofia", { entries: ["f-002", "f-014"], tags: ["filosofía", "opinión"] }),
+    MT("t-m03", "¿Cómo empiezas a escribir cuando no tienes ni idea?",
+      "A veces la página en blanco pesa. ¿Tienes algún truco, ritual o ejercicio para arrancar?",
+      "Marisol Báez", "u-marisol", "2026-12-13T10:00:00.000Z", "pregunta", "literatura", { tags: ["escritura", "bloqueo"] }),
+    MT("t-m04", "¿Estudiar con música ayuda o distrae?",
+      "Me cuesta concentrarme en silencio, pero con letra no avanzo. ¿Qué les funciona a ustedes?",
+      "Tomás Villar", "u-tomas", "2026-12-12T17:00:00.000Z", "pregunta", "educacion", { tags: ["estudio", "concentración"], resolved: true }),
+    MT("t-m05", "El día que un poema me cambió el ánimo",
+      "Cuéntanos qué leíste, dónde estabas y qué se movió. Sin análisis: solo la experiencia.",
+      "Lucía Peña", "u-lucia", "2026-12-14T09:00:00.000Z", "experiencias", "experiencias-personales", { tags: ["poesía", "relatos"] }),
+    MT("t-m06", "Lectura lenta de «Hoy es siempre todavía»",
+      "Una sola línea de Machado. Propongo desmontarla: ¿qué hace «siempre»? ¿Y «todavía»?",
+      "Andrés Rojas", "u-andres", "2026-12-16T11:00:00.000Z", "analisis", "literatura", { entries: ["p-002"], tags: ["machado"] }),
+    MT("t-m07", "¿Qué estás leyendo esta semana?",
+      "Tema libre para cerrar el año. Comparte lo que tengas entre manos y por qué lo elegiste.",
+      "Verba", CATALOG_PUBLISHER, "2026-12-15T12:00:00.000Z", "libre", "cultura-general", { tags: ["lecturas"] })
   ];
 
   var MOCK_COMMENTS = [
-    { id: "c-m01", targetType: "topic", targetId: "t-m01", parentId: null,
-      authorName: "Lucía Peña", publishedBy: "u-lucia",
-      text: "Para mí se gastan cuando los uso de adorno. Si los uso para decidir algo, vuelven a estrenarse.",
-      createdAt: "2026-12-09T15:10:00.000Z" },
-    { id: "c-m02", targetType: "topic", targetId: "t-m01", parentId: "c-m01",
-      authorName: "Andrés Rojas", publishedBy: "u-andres",
-      text: "Me gusta eso de «estrenarse». A mí me pasa con \"Caminante, no hay camino\": cada vez dice algo distinto.",
-      createdAt: "2026-12-09T16:02:00.000Z" },
-    { id: "c-m03", targetType: "topic", targetId: "t-m01", parentId: null,
-      authorName: "Marisol Báez", publishedBy: "u-marisol",
-      text: "Citar es otra forma de leer en voz alta. No creo que gaste nada.",
-      createdAt: "2026-12-10T08:45:00.000Z" },
-    { id: "c-m04", targetType: "topic", targetId: "t-m02", parentId: null,
-      authorName: "Tomás Villar", publishedBy: "u-tomas",
-      text: "Consuela cuando la necesito y incomoda cuando la merezco. Rara vez al revés.",
-      createdAt: "2026-12-12T19:30:00.000Z" },
-    { id: "c-m05", targetType: "entry", targetId: "e-m01", parentId: null,
-      authorName: "Marisol Báez", publishedBy: "u-marisol",
-      text: "«Paciencia de ventana» es lo mejor del poema.",
-      createdAt: "2026-12-12T22:10:00.000Z" },
-    { id: "c-m06", targetType: "entry", targetId: "e-m02", parentId: null,
-      authorName: "Lucía Peña", publishedBy: "u-lucia",
-      text: "Yo también estoy intentando leer menos páginas y más líneas.",
-      createdAt: "2026-12-14T14:00:00.000Z" }
+    MC("c-m01", "t-m01", null, "Lucía Peña", "u-lucia", "Para mí se gastan cuando los uso de adorno. Si los uso para decidir algo, vuelven a estrenarse.", "2026-12-09T15:10:00.000Z"),
+    MC("c-m02", "t-m01", "c-m01", "Andrés Rojas", "u-andres", "Me gusta eso de «estrenarse». A mí me pasa con \"Caminante, no hay camino\": cada vez dice algo distinto.", "2026-12-09T16:02:00.000Z"),
+    MC("c-m03", "t-m01", null, "Marisol Báez", "u-marisol", "Citar es otra forma de leer en voz alta. No creo que gaste nada.", "2026-12-10T08:45:00.000Z"),
+    MC("c-m04", "t-m02", null, "Tomás Villar", "u-tomas", "Consuela cuando la necesito y incomoda cuando la merezco. Rara vez al revés.", "2026-12-12T19:30:00.000Z"),
+    MC("c-m05", "e-m01", null, "Marisol Báez", "u-marisol", "«Paciencia de ventana» es lo mejor del poema.", "2026-12-12T22:10:00.000Z", "entry"),
+    MC("c-m06", "e-m02", null, "Lucía Peña", "u-lucia", "Yo también estoy intentando leer menos páginas y más líneas.", "2026-12-14T14:00:00.000Z", "entry"),
+    MC("c-m07", "t-m03", null, "Andrés Rojas", "u-andres", "Escribo una lista de cinco cosas que vi hoy y elijo una. Casi siempre alcanza.", "2026-12-13T12:30:00.000Z"),
+    MC("c-m08", "t-m03", null, "Lucía Peña", "u-lucia", "Yo copio a mano un párrafo que me guste. La mano arranca antes que la cabeza.", "2026-12-13T18:05:00.000Z"),
+    MC("c-m09", "t-m04", null, "Lucía Peña", "u-lucia", "Instrumental, sí. Con letra me pierdo en la canción.", "2026-12-12T18:00:00.000Z"),
+    MC("c-m10", "t-m04", null, "Andrés Rojas", "u-andres", "A mí me funciona el ruido de lluvia, no la música.", "2026-12-12T19:20:00.000Z"),
+    MC("c-m11", "t-m04", null, "Marisol Báez", "u-marisol", "Depende de la tarea: para memorizar silencio, para repasar música.", "2026-12-13T08:15:00.000Z"),
+    MC("c-m12", "t-m04", "c-m11", "Tomás Villar", "u-tomas", "Probé eso y me funcionó. Marco la pregunta como resuelta.", "2026-12-13T09:00:00.000Z"),
+    MC("c-m13", "t-m05", null, "Tomás Villar", "u-tomas", "Un verso de Martí en una parada de autobús. Llegué distinto al trabajo.", "2026-12-14T11:40:00.000Z"),
+    MC("c-m14", "t-m05", null, "Marisol Báez", "u-marisol", "Me pasó con una rima de Bécquer leída en voz baja en una sala de espera.", "2026-12-14T15:10:00.000Z"),
+    MC("c-m15", "t-m07", null, "Marisol Báez", "u-marisol", "Releyendo «Don Quijote» a trocitos, un capítulo por noche.", "2026-12-15T14:00:00.000Z"),
+    MC("c-m16", "t-m07", null, "Tomás Villar", "u-tomas", "Meditaciones, de Marco Aurelio. Una página y a dormir.", "2026-12-15T20:30:00.000Z"),
+    MC("c-m17", "t-m07", null, "Andrés Rojas", "u-andres", "Poemas de Machado, siempre los mismos y siempre distintos.", "2026-12-16T09:45:00.000Z"),
+    MC("c-m18", "t-m07", null, "Lucía Peña", "u-lucia", "Un libro de cuentos cortos para leer en el autobús.", "2026-12-16T12:00:00.000Z"),
+    MC("c-m19", "e-m06", null, "Andrés Rojas", "u-andres", "La última frase lo cambia todo.", "2026-12-16T10:00:00.000Z", "entry"),
+    MC("c-m20", "e-m08", null, "Lucía Peña", "u-lucia", "El «por primera vez fue verdad» me dejó pensando.", "2026-12-12T08:00:00.000Z", "entry"),
+    MC("c-m21", "e-m08", null, "Tomás Villar", "u-tomas", "Muy buen ritmo. Los escalones contados son un detalle precioso.", "2026-12-12T10:20:00.000Z", "entry"),
+    MC("c-m22", "e-m11", null, "Lucía Peña", "u-lucia", "Esa imagen del cuaderno cosido con olvidos es genial.", "2026-12-09T09:30:00.000Z", "entry")
   ];
 
   V.data = {
@@ -309,6 +371,8 @@
     LEGACY_KIND: LEGACY_KIND,
     VISIBILITY: VISIBILITY,
     DAILY_STATUS: DAILY_STATUS,
+    WRITING_TYPES: WRITING_TYPES, GENRES: GENRES, LIT_THEMES: LIT_THEMES, CONV_TYPES: CONV_TYPES, CONV_THEMES: CONV_THEMES,
+    LEGACY_TYPE: LEGACY_TYPE, TYPE_KIND: TYPE_KIND, LEN_BOUNDS: LEN_BOUNDS,
     CATALOG: CATALOG,
     MOCK: { users: MOCK_USERS, entries: MOCK_ENTRIES, topics: MOCK_TOPICS, comments: MOCK_COMMENTS }
   };

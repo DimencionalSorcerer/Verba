@@ -1,0 +1,915 @@
+/* ==========================================================================
+   Verba · views.js
+   Lógica de lectura diaria, clasificación, plantillas HTML y renderizado de las
+   5 vistas + formularios. Depende de data.js y storage.js; inicializado por
+   app.js vía Verba.views.init().
+   ========================================================================== */
+(function (root) {
+  "use strict";
+
+  var V = (root.Verba = root.Verba || {});
+  var C = null;
+
+  /* En false, la app arranca solo con el catálogo y lo que crea la persona. */
+  var USE_MOCK = true;
+  var FORM_TAGS = 5;
+  var DAILY_MIN = 10, DAILY_MAX = 600;
+  var RESET_WORD = "BORRAR";
+
+  var C_ORDERS = [["foryou", "Para ti"], ["recent", "Más recientes"], ["featured", "Destacados"], ["popular", "Más populares"], ["commented", "Más comentados"], ["saved", "Más guardados"]];
+  var LENS = [["short", "Cortos"], ["medium", "Medianos"], ["long", "Largos"]];
+  var T_ORDERS = [["recent", "Recientes"], ["active", "Activas"], ["commented", "Más comentadas"], ["popular", "Más populares"], ["unresolved", "Sin resolver"]];
+  var T_FLAGS = [["questions", "Con preguntas"], ["debates", "Debates abiertos"], ["busy", "Mayor participación"], ["noreply", "Sin respuestas"]];
+
+  var LOCATIONS = ["", "República Dominicana", "Argentina", "Bolivia", "Chile", "Colombia", "Costa Rica", "Cuba", "Ecuador", "El Salvador", "España", "Estados Unidos", "Guatemala", "Honduras", "México", "Nicaragua", "Panamá", "Paraguay", "Perú", "Puerto Rico", "Uruguay", "Venezuela", "Otro país"];
+  var THEMES = [
+    ["dark", "Nocturno", ["#070b10", "#101922", "#8fc4b8"]],
+    ["oled", "OLED", ["#000000", "#080c10", "#8fc4b8"]],
+    ["sepia", "Papel cálido", ["#e9e1d2", "#f5efe4", "#2e6f65"]],
+    ["amber", "Ámbar", ["#0d0905", "#1a130c", "#e0a94e"]],
+    ["forest", "Bosque", ["#060d0a", "#0f1b16", "#d9d2b6"]],
+    ["ink", "Tinta", ["#dfe3e8", "#eef0f3", "#2c4a7c"]]
+  ];
+  var FONT_OPTS = [["compact", "Compacto"], ["standard", "Estándar"], ["wide", "Amplio"]];
+  var VIS_OPTS = [["public", "Público"], ["private", "Privado / Borrador"]];
+  var FREQ_OPTS = [["1", "1 vez al día"], ["2", "2 veces al día"], ["3", "3 veces al día"]];
+  var FREQ_HINT = {
+    1: "Cambia a medianoche.",
+    2: "Cambia a medianoche y a mediodía.",
+    3: "Cambia a medianoche, a las 8:00 a. m. y a las 4:00 p. m."
+  };
+
+  var uid = 0;
+
+  function cFresh() { return { order: "foryou", type: "", genre: "", len: "", themes: [], tags: [], q: "", open: false, held: null, last: [] }; }
+  function tFresh() { return { order: "recent", type: "", themes: [], flags: [], q: "", open: false }; }
+
+  /* ---------- Utilidades de dominio y acceso a datos ---------- */
+
+  function mock(list) { return USE_MOCK ? list : []; }
+  function allEntries() { return C.D.CATALOG.concat(mock(C.D.MOCK.entries), C.ST.entries()); }
+  function allComments() { return mock(C.D.MOCK.comments).concat(C.ST.comments()); }
+  function allTopics() { return mock(C.D.MOCK.topics).concat(C.ST.topics()); }
+
+  function entryMap() {
+    var map = {};
+    allEntries().forEach(function (e) { map[e.id] = e; });
+    return map;
+  }
+
+  function commentCountsMap() {
+    var map = {};
+    allComments().forEach(function (c) {
+      var k = c.targetType + ":" + c.targetId;
+      map[k] = (map[k] || 0) + 1;
+    });
+    return map;
+  }
+
+  function entryById(id) { return allEntries().filter(function (e) { return e.id === id; })[0]; }
+  function topicById(id) { return allTopics().filter(function (t) { return t.id === id; })[0]; }
+
+  function commentsFor(type, id) {
+    return allComments()
+      .filter(function (c) { return c.targetType === type && c.targetId === id; })
+      .sort(function (a, b) { return a.createdAt < b.createdAt ? -1 : 1; });
+  }
+
+  function newestFirst(a, b) { return a.createdAt < b.createdAt ? 1 : -1; }
+  function sig(e) { return e.authorName + (e.source ? ", " + e.source : ""); }
+
+  function userName(id) {
+    if (id === C.D.LOCAL_USER_ID) return "Tú";
+    var u = C.D.MOCK.users.filter(function (x) { return x.id === id; })[0];
+    return u ? u.name : "";
+  }
+
+  function sharedBy(e) {
+    if (e.publishedBy === C.D.CATALOG_PUBLISHER) return "";
+    var who = userName(e.publishedBy);
+    return who && who !== e.authorName ? "Compartido por " + who : "";
+  }
+
+  function initials(name) {
+    var p = String(name || "").trim().split(/\s+/).filter(Boolean);
+    if (!p.length) return "T";
+    return (p[0].charAt(0) + (p.length > 1 ? p[p.length - 1].charAt(0) : "")).toUpperCase();
+  }
+
+  function dayNumber() {
+    var n = new Date();
+    return Math.floor(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()) / 864e5);
+  }
+
+  function fmtDate(iso) { return new Date(iso).toLocaleDateString("es-DO", { day: "numeric", month: "short" }); }
+  function fontSize(n) { return n < 50 ? 30 : n < 90 ? 26 : n < 140 ? 23 : n < 200 ? 20 : 17; }
+
+  function ago(iso) {
+    var m = Math.floor((Date.now() - Date.parse(iso)) / 6e4);
+    if (m < 1) return "ahora";
+    if (m < 60) return "hace " + m + " min";
+    if (m < 1440) return "hace " + Math.floor(m / 60) + " h";
+    if (m < 10080) return "hace " + Math.floor(m / 1440) + " d";
+    return fmtDate(iso);
+  }
+
+  function labelOf(pairs, key) { for (var i = 0; i < pairs.length; i++) if (pairs[i][0] === key) return pairs[i][1]; return key; }
+  function typeOf(e) { return e.type || C.D.LEGACY_TYPE[e.kind] || "reflexion"; }
+  function lenOf(e) { var n = e.text.length; return n <= C.D.LEN_BOUNDS.short ? "short" : n <= C.D.LEN_BOUNDS.medium ? "medium" : "long"; }
+  function likesOf(e) { return (e.likeCount || 0) + (C.ST.isLiked(e.id) ? 1 : 0); }
+  function savesOf(e) { return (e.savedCount || 0) + (C.ST.isSaved(e.id) ? 1 : 0); }
+  function popularity(e, counts) {
+    var cCount = counts ? (counts["entry:" + e.id] || 0) : commentsFor("entry", e.id).length;
+    return likesOf(e) + savesOf(e) + cCount;
+  }
+  function bump(map, k) { map[k] = (map[k] || 0) + 1; }
+  function withCount(label, n) { return label + (n ? " · " + n : ""); }
+
+  /* ---------- Lectura diaria ("Hoy") ---------- */
+
+  function dailyPool() {
+    var LOCAL = C.D.LOCAL_USER_ID;
+    return allEntries()
+      .filter(function (e) { return e.publishedBy !== LOCAL || C.ST.privacy().dailyEligible; })
+      .filter(function (e) { return e.visibility === "public" && e.dailyCandidate && e.dailyStatus !== "none"; })
+      .sort(function (a, b) { return C.hash(a.id) - C.hash(b.id); });
+  }
+
+  function slotNumber() {
+    var n = C.ST.prefs().dailyFreq;
+    return dayNumber() * n + Math.floor(new Date().getHours() / (24 / n));
+  }
+
+  function nextChangeLabel() {
+    var step = 24 / C.ST.prefs().dailyFreq, now = new Date();
+    var next = new Date(now.getFullYear(), now.getMonth(), now.getDate(), (Math.floor(now.getHours() / step) + 1) * step);
+    return next.getDate() !== now.getDate()
+      ? "Próxima lectura a medianoche"
+      : "Próxima lectura a las " + next.toLocaleTimeString("es-DO", { hour: "numeric", minute: "2-digit" });
+  }
+
+  function spreadAuthors(list) {
+    var out = list.slice();
+    for (var i = 1; i < out.length; i++) {
+      if (out[i].authorName !== out[i - 1].authorName) continue;
+      for (var j = i + 1; j < out.length; j++) {
+        if (out[j].authorName !== out[i - 1].authorName) { var t = out[i]; out[i] = out[j]; out[j] = t; break; }
+      }
+    }
+    return out;
+  }
+
+  function currentDaily() {
+    var pool = dailyPool(), n = pool.length;
+    var slot = slotNumber() + C.S.off;
+    var cycle = Math.floor(slot / n);
+    var order = spreadAuthors(pool.slice().sort(function (a, b) {
+      return C.hash(a.id + ":" + cycle) - C.hash(b.id + ":" + cycle);
+    }));
+    return order[((slot % n) + n) % n];
+  }
+
+  function dailyIssue(text, visibility) {
+    if (visibility !== "public") return "Para proponerlo a Hoy, el texto debe ser público.";
+    if (text.length < DAILY_MIN) return "Para proponerlo a Hoy, escribe al menos " + DAILY_MIN + " caracteres.";
+    if (text.length > DAILY_MAX) return "Para proponerlo a Hoy, usa máximo " + DAILY_MAX + " caracteres.";
+    return "";
+  }
+
+  /* ---------- Plantillas reutilizables ---------- */
+
+  function actBtn(act, id, label, extra) {
+    return '<button class="btn btn--text' + (extra || "") + '" data-act="' + act + '" data-id="' + C.esc(id) + '">' + label + "</button>";
+  }
+
+  function statusBadges(e) {
+    var out = "";
+    if (e.visibility === "private") out += '<span class="badge badge--quiet">Privado</span>';
+    if (e.dailyStatus === "featured") out += '<span class="badge">Destacada del día</span>';
+    else if (e.dailyStatus === "candidate" && e.publishedBy !== C.D.CATALOG_PUBLISHER) out += '<span class="badge badge--quiet">Candidata a Hoy</span>';
+    return out;
+  }
+
+  function likeBtn(e) {
+    var on = C.ST.isLiked(e.id);
+    return '<button class="btn btn--text' + (on ? " btn--liked" : "") + '" data-act="like" data-id="' + C.esc(e.id) + '" aria-pressed="' + on + '" aria-label="Me gusta">' + (on ? "♥ " : "♡ ") + likesOf(e) + "</button>";
+  }
+
+  function entryCard(e, opts, counts) {
+    opts = opts || {};
+    var esc = C.esc, D = C.D, ST = C.ST;
+    var saved = ST.isSaved(e.id);
+    var n = counts ? (counts["entry:" + e.id] || 0) : commentsFor("entry", e.id).length;
+    var count = savesOf(e);
+    var cls = (e.genres || []).map(function (g) { return labelOf(D.GENRES, g); }).concat((e.themes || []).map(function (t) { return labelOf(D.LIT_THEMES, t); }));
+    var clsHtml = cls.length ? '<p class="post__class">' + esc(cls.join(" · ")) + "</p>" : "";
+    var tagsHtml = (e.tags || []).length ? '<div class="post__tags tags">' + e.tags.map(function (t) { return '<span class="tag">#' + esc(t) + "</span>"; }).join("") + "</div>" : "";
+    var typeBadge = '<span class="badge badge--quiet">' + esc(labelOf(D.WRITING_TYPES, typeOf(e))) + "</span>";
+    var title = e.title ? '<h3 class="post__title">' + esc(e.title) + "</h3>" : "";
+
+    if (opts.feed) {
+      var more = e.text.length > 260 || e.text.split("\n").length > 5;
+      var own = ST.hasEntry(e.id);
+      return '<article class="post post--feed surface">' +
+        '<div class="post__head"><span class="post__author"><b>' + esc(e.authorName) + '</b><span class="muted"> · ' + esc(fmtDate(e.createdAt)) + "</span></span>" +
+          "<span>" + (e.dailyStatus === "featured" ? '<span class="badge">Destacado</span> ' : "") + typeBadge + "</span></div>" +
+        title +
+        '<p class="post__text post__text--clamp">' + esc(e.text) + "</p>" +
+        (more ? actBtn("comments", e.id, "Leer completo") : "") +
+        clsHtml + tagsHtml +
+        '<div class="post__foot post__foot--feed">' + likeBtn(e) +
+          actBtn("comments", e.id, withCount("Comentarios", n)) +
+          actBtn("save", e.id, withCount(saved ? "Guardado" : "Guardar", count)) +
+          (own ? actBtn("edit", e.id, "Editar") + actBtn("del", e.id, "Eliminar", " btn--danger") : "") +
+        "</div></article>";
+    }
+
+    var by = [sig(e), sharedBy(e)].filter(Boolean).join(" · ");
+    var foot = "";
+    if (!opts.bare) {
+      foot = '<div class="post__foot">' +
+        actBtn("save", e.id, (saved ? "♥ Guardada" : "♡ Guardar") + (count ? " · " + count : "")) +
+        actBtn("copy", e.id, "Copiar") +
+        actBtn("shareImage", e.id, "Imagen") +
+        actBtn("comments", e.id, "Comentarios (" + n + ")");
+      if (ST.hasEntry(e.id)) foot += actBtn("edit", e.id, "Editar") + actBtn("del", e.id, "Eliminar", " btn--danger");
+      foot += "</div>";
+    }
+
+    return '<article class="post surface">' +
+      '<div class="post__head">' + typeBadge + "<span>" + statusBadges(e) + "</span></div>" +
+      title +
+      '<p class="post__text">' + esc(e.text) + "</p>" +
+      '<div class="orn" aria-hidden="true"></div>' +
+      '<p class="post__by">' + esc(by) + "</p>" +
+      clsHtml + tagsHtml + foot + "</article>";
+  }
+
+  function chipsHtml(items, active, act) {
+    return items.map(function (it) {
+      return '<button class="chip" data-act="' + act + '" data-id="' + it[0] + '" aria-pressed="' + (it[0] === active) + '">' + C.esc(it[1]) + "</button>";
+    }).join("");
+  }
+
+  function commentDraftKey(type, targetId, parentId) {
+    return (type || "") + ":" + (targetId || "") + ":" + (parentId || "");
+  }
+
+  function commentForm(type, targetId, parentId, placeholder) {
+    var id = "cm-" + (++uid);
+    var draft = C.S.commentDrafts[commentDraftKey(type, targetId, parentId)] || "";
+    return '<form class="reply-form" data-form="comment" data-type="' + type + '" data-target="' + C.esc(targetId) + '" data-parent="' + C.esc(parentId || "") + '">' +
+      '<label class="sr-only" for="' + id + '">' + C.esc(placeholder) + "</label>" +
+      '<textarea id="' + id + '" name="text" maxlength="' + C.ST.LIMITS.comment + '" placeholder="' + C.esc(placeholder) + '" required>' + C.esc(draft) + "</textarea>" +
+      '<button class="btn btn--sm" type="submit">Enviar</button></form>';
+  }
+
+  function threadHtml(type, targetId, closed) {
+    var all = commentsFor(type, targetId), ids = {}, LOCAL = C.D.LOCAL_USER_ID;
+    var localComments = C.ST.comments();
+    all.forEach(function (c) { ids[c.id] = true; });
+    var roots = all.filter(function (c) { return !c.parentId || !ids[c.parentId]; });
+
+    function item(c, isReply) {
+      var foot = "";
+      if (!isReply && !closed) foot += actBtn("reply", c.id, "Responder");
+      if (c.publishedBy === LOCAL && localComments.some(function (x) { return x.id === c.id; })) foot += actBtn("delComment", c.id, "Eliminar", " btn--danger");
+      var kids = isReply ? "" : all.filter(function (k) { return k.parentId === c.id; }).map(function (k) { return item(k, true); }).join("");
+      return '<div class="comment' + (isReply ? " comment--reply" : "") + '">' +
+        '<div class="comment__meta"><b>' + C.esc(c.authorName) + "</b> · " + C.esc(fmtDate(c.createdAt)) + "</div>" +
+        '<p class="comment__text">' + C.esc(c.text) + "</p>" +
+        (foot ? '<div class="comment__foot">' + foot + "</div>" : "") +
+        (!isReply && C.S.replyTo === c.id ? commentForm(type, targetId, c.id, "Tu respuesta") : "") +
+        kids + "</div>";
+    }
+
+    var list = roots.length ? roots.map(function (c) { return item(c, false); }).join("") : '<p class="empty">Aún no hay comentarios. Sé la primera persona en opinar.</p>';
+    return '<div class="thread">' + list + "</div>" +
+      (closed ? '<p class="muted">' + C.esc(typeof closed === "string" ? closed : "Este tema está cerrado.") + "</p>" : commentForm(type, targetId, null, "Escribe un comentario"));
+  }
+
+  /* ---------- Vista: Hoy ---------- */
+
+  function greetingHtml() {
+    var h = new Date().getHours();
+    var p = h >= 5 && h < 12 ? ["Buenos días", "mañana"]
+      : h >= 12 && h < 19 ? ["Buenas tardes", "tarde"]
+      : ["Buenas noches", "noche"];
+    var n = C.ST.signature().trim();
+    var first = n !== "Tú" && n.split(/\s+/).length === 1 ? n : "";
+    return '<div class="greeting"><h2 class="greeting__title">' + p[0] + (first ? ", " + C.esc(first) : "") + "</h2>" +
+      '<p class="muted">Una lectura para esta ' + p[1] + ".</p></div>";
+  }
+
+  function renderToday() {
+    var e = currentDaily(), esc = C.esc;
+    var saved = C.ST.isSaved(e.id);
+    var n = commentsFor("entry", e.id).length;
+    var sub = [e.title, e.source, sharedBy(e)].filter(Boolean).join(" · ");
+    var date = C.S.off === 0
+      ? "Hoy, " + new Date().toLocaleDateString("es-DO", { weekday: "long", day: "numeric", month: "long" })
+      : "Navegando";
+
+    C.$("#view-today").innerHTML =
+      '<div class="today">' + (C.S.off === 0 ? greetingHtml() : "") +
+        '<div class="today__meta"><span>' + esc(date) + "</span><span>" + esc(C.D.KINDS[e.kind]) + "</span></div>" +
+        '<div class="today__body"><blockquote class="quote" style="font-size:calc(' + fontSize(e.text.length) + 'px * var(--read-scale, 1))">' + esc(e.text) + "</blockquote></div>" +
+        '<div class="orn" aria-hidden="true"></div>' +
+        '<div class="byline"><b>' + esc(e.authorName) + "</b>" + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>" +
+        '<div class="actions">' +
+          '<button class="btn" data-act="prev">‹ Anterior</button>' +
+          '<button class="btn' + (saved ? " btn--on" : "") + '" data-act="save" data-id="' + esc(e.id) + '">' + (saved ? "♥ Guardada" : "♡ Guardar") + "</button>" +
+          '<button class="btn" data-act="copy" data-id="' + esc(e.id) + '">Copiar</button>' +
+          '<button class="btn" data-act="next">Sig. ›</button>' +
+        "</div>" +
+        '<div class="row center" style="gap:var(--gap-3)">' + actBtn("comments", e.id, "Comentarios (" + n + ")") + actBtn("shareImage", e.id, "Compartir imagen") + "</div>" +
+        (C.S.off === 0 ? '<p class="muted" style="text-align:center">' + esc(nextChangeLabel()) + "</p>" : "") +
+      "</div>";
+  }
+
+  /* ---------- Filtros compartidos (Comunidad y Tertulia) ---------- */
+
+  function sortBy(list, fn) {
+    return list.map(function (x) { return [x, fn(x)]; }).sort(function (a, b) {
+      return b[1] - a[1] || (a[0].createdAt < b[0].createdAt ? 1 : -1);
+    }).map(function (x) { return x[0]; });
+  }
+
+  function setFilter(F, id) {
+    var i = id.indexOf(":"), k = id.slice(0, i), v = id.slice(i + 1);
+    if (k === "q") F.q = "";
+    else if (Array.isArray(F[k])) { var j = F[k].indexOf(v); if (j > -1) F[k].splice(j, 1); else F[k].push(v); }
+    else F[k] = k !== "order" && F[k] === v ? "" : v;
+  }
+
+  function fchips(act, group, pairs, sel) {
+    return pairs.map(function (p) {
+      var on = Array.isArray(sel) ? sel.indexOf(p[0]) > -1 : sel === p[0];
+      return '<button class="chip" data-act="' + act + '" data-id="' + group + ":" + C.esc(p[0]) + '" aria-pressed="' + on + '">' + C.esc(p[1]) + "</button>";
+    }).join("");
+  }
+
+  function fgroup(label, html, hint) {
+    return '<div class="fgroup"><span class="field__label">' + C.esc(label) + '</span><div class="chips fgroup__chips">' + html + "</div>" +
+      (hint ? '<span class="field__hint">' + C.esc(hint) + "</span>" : "") + "</div>";
+  }
+
+  function stripHtml(items, act, clearAct) {
+    if (!items.length) return "";
+    return '<div class="active" role="group" aria-label="Filtros activos">' + items.map(function (i) {
+      return '<button class="chip chip--x" data-act="' + act + '" data-id="' + C.esc(i.id) + '" aria-label="Quitar filtro ' + C.esc(i.label) + '">' + C.esc(i.label) + ' <span aria-hidden="true">×</span></button>';
+    }).join("") + '<button class="btn btn--text btn--sm" data-act="' + clearAct + '">Limpiar todo</button></div>';
+  }
+
+  function toggleBtn(act, open, n) {
+    return '<button class="btn btn--sm' + (n ? " btn--on" : "") + '" data-act="' + act + '" aria-expanded="' + open + '">Filtros' + (n ? " (" + n + ")" : "") + "</button>";
+  }
+
+  /* ---------- Vista: Comunidad ---------- */
+
+  function taste(entriesById) {
+    var p = { type: {}, genre: {}, theme: {}, tag: {}, any: false };
+    function add(e) {
+      if (!e) return;
+      p.any = true; bump(p.type, typeOf(e));
+      (e.genres || []).forEach(function (g) { bump(p.genre, g); });
+      (e.themes || []).forEach(function (t) { bump(p.theme, t); });
+      (e.tags || []).forEach(function (t) { bump(p.tag, t); });
+    }
+    C.ST.saved().concat(C.ST.liked()).forEach(function (id) { add(entriesById[id]); });
+    C.ST.entries().forEach(add);
+    return p;
+  }
+
+  function forYouScore(e, p, counts) {
+    var s = Math.log(1 + popularity(e, counts)), days = (Date.now() - Date.parse(e.createdAt)) / 864e5;
+    s += Math.max(0, 3 - days / 5) + (e.dailyStatus === "featured" ? 2 : 0);
+    if (!p.any) return s;
+    s += 2 * (p.type[typeOf(e)] || 0);
+    (e.genres || []).forEach(function (g) { s += 2 * (p.genre[g] || 0); });
+    (e.themes || []).forEach(function (t) { s += 1.5 * (p.theme[t] || 0); });
+    (e.tags || []).forEach(function (t) { s += (p.tag[t] || 0); });
+    return s;
+  }
+
+  function sortEntries(list, order, counts, entriesById) {
+    if (order === "recent") return list.sort(newestFirst);
+    var fn, p;
+    if (order === "foryou") { p = taste(entriesById); fn = function (e) { return forYouScore(e, p, counts); }; }
+    else if (order === "featured") fn = function (e) { return (e.dailyStatus === "featured" ? 1000 : 0) + popularity(e, counts); };
+    else if (order === "commented") fn = function (e) { return counts["entry:" + e.id] || 0; };
+    else if (order === "saved") fn = savesOf;
+    else fn = function (e) { return popularity(e, counts); };
+    return sortBy(list, fn);
+  }
+
+  function communityList(counts) {
+    var CState = C.S.c, q = C.norm(CState.q.trim()), entries = allEntries();
+    var entriesById = {};
+    entries.forEach(function (e) { entriesById[e.id] = e; });
+
+    var list = entries
+      .filter(function (e) { return e.visibility === "public" && e.publishedBy !== C.D.CATALOG_PUBLISHER; })
+      .filter(function (e) { return !q || C.norm([e.text, e.title, e.authorName, e.source, (e.tags || []).join(" ")].join(" ")).indexOf(q) > -1; })
+      .filter(function (e) { return !CState.type || typeOf(e) === CState.type; })
+      .filter(function (e) { return !CState.genre || (e.genres || []).indexOf(CState.genre) > -1; })
+      .filter(function (e) { return !CState.themes.length || (e.themes || []).some(function (t) { return CState.themes.indexOf(t) > -1; }); })
+      .filter(function (e) { return !CState.tags.length || (e.tags || []).some(function (t) { return CState.tags.indexOf(t) > -1; }); })
+      .filter(function (e) { return !CState.len || lenOf(e) === CState.len; });
+    if (CState.held) {
+      var pos = {};
+      CState.held.forEach(function (id, i) { pos[id] = i; });
+      return list.sort(function (a, b) { return (pos[a.id] == null ? -1 : pos[a.id]) - (pos[b.id] == null ? -1 : pos[b.id]); });
+    }
+    list = sortEntries(list, CState.order, counts, entriesById);
+    CState.last = list.map(function (e) { return e.id; });
+    return list;
+  }
+
+  function cCount(F) { return (F.type ? 1 : 0) + (F.genre ? 1 : 0) + (F.len ? 1 : 0) + F.themes.length + F.tags.length; }
+
+  function cActive() {
+    var F = C.S.c, out = [], D = C.D;
+    if (F.q.trim()) out.push({ id: "q:", label: "“" + F.q.trim() + "”" });
+    if (F.type) out.push({ id: "type:" + F.type, label: labelOf(D.WRITING_TYPES, F.type) });
+    if (F.genre) out.push({ id: "genre:" + F.genre, label: labelOf(D.GENRES, F.genre) });
+    F.themes.forEach(function (t) { out.push({ id: "themes:" + t, label: labelOf(D.LIT_THEMES, t) }); });
+    F.tags.forEach(function (t) { out.push({ id: "tags:" + t, label: "#" + t }); });
+    if (F.len) out.push({ id: "len:" + F.len, label: labelOf(LENS, F.len) });
+    return out;
+  }
+
+  function topTags() {
+    var map = {};
+    allEntries().forEach(function (e) {
+      if (e.visibility === "public" && e.publishedBy !== C.D.CATALOG_PUBLISHER) (e.tags || []).forEach(function (t) { bump(map, t); });
+    });
+    var list = Object.keys(map).sort(function (a, b) { return map[b] - map[a] || (a < b ? -1 : 1); }).slice(0, 14);
+    C.S.c.tags.forEach(function (t) { if (list.indexOf(t) < 0) list.push(t); });
+    return list.map(function (t) { return [t, "#" + t]; });
+  }
+
+  function renderFeed() {
+    var counts = commentCountsMap();
+    var list = communityList(counts), act = cActive();
+    C.$("#cmeta").innerHTML = stripHtml(act, "cf", "cClear") +
+      '<p class="muted" aria-live="polite">' + list.length + (list.length === 1 ? " escrito" : " escritos") + "</p>";
+    C.$("#feed").innerHTML = list.length
+      ? list.map(function (e) { return entryCard(e, { feed: true }, counts); }).join("")
+      : '<div class="stack"><p class="empty">' + (act.length ? "Ningún escrito reúne todos esos filtros." : "Aún no hay escritos públicos. Publica el primero con «+».") + "</p>" +
+        (act.length ? '<button class="btn btn--sm" data-act="cClear">Limpiar filtros</button>' : "") + "</div>";
+  }
+
+  function renderCommunity() {
+    var F = C.S.c, tags = topTags(), D = C.D;
+    var panel = F.open
+      ? '<div class="fpanel surface">' +
+          fgroup("Tipo de escrito", fchips("cf", "type", D.WRITING_TYPES, F.type)) +
+          fgroup("Género literario", fchips("cf", "genre", D.GENRES, F.genre)) +
+          fgroup("Temática (varias a la vez)", fchips("cf", "themes", D.LIT_THEMES, F.themes)) +
+          (tags.length ? fgroup("Etiquetas", fchips("cf", "tags", tags, F.tags)) : "") +
+          fgroup("Extensión", fchips("cf", "len", LENS, F.len), "Cortos: hasta " + D.LEN_BOUNDS.short + " caracteres · Medianos: hasta " + D.LEN_BOUNDS.medium + " · Largos: más.") +
+        "</div>" : "";
+    C.$("#view-community").innerHTML =
+      '<div class="stack">' +
+        '<div class="row"><label class="sr-only" for="search">Buscar por texto o autor</label>' +
+          '<input id="search" type="search" class="grow" placeholder="Buscar por texto o autor" value="' + C.esc(F.q) + '">' + toggleBtn("cToggle", F.open, cCount(F)) + "</div>" +
+        '<div class="chips nowrap-scroll" role="group" aria-label="Ordenar escritos">' + fchips("cf", "order", C_ORDERS, F.order) + "</div>" +
+        panel + '<div id="cmeta" class="stack"></div><div class="feed" id="feed"></div>' +
+      "</div>";
+    renderFeed();
+  }
+
+  /* ---------- Vista: Tertulia ---------- */
+
+  function snippet(e) {
+    var line = e.text.split("\n")[0];
+    return "“" + (line.length > 60 ? line.slice(0, 60) + "…" : line) + "” — " + e.authorName;
+  }
+
+  function buildTopicStatsMap() {
+    var grouped = {};
+    allComments().forEach(function (c) {
+      if (c.targetType !== "topic") return;
+      var g = grouped[c.targetId] || (grouped[c.targetId] = { replies: 0, who: {}, last: "" });
+      g.replies++;
+      g.who[c.publishedBy] = true;
+      if (!g.last || c.createdAt > g.last) g.last = c.createdAt;
+    });
+    return grouped;
+  }
+
+  function topicStatsFrom(t, grouped) {
+    var g = grouped ? grouped[t.id] : null;
+    if (!grouped) {
+      var cs = commentsFor("topic", t.id), who = {};
+      cs.forEach(function (c) { who[c.publishedBy] = true; });
+      if (t.publishedBy !== C.D.CATALOG_PUBLISHER) who[t.publishedBy] = true;
+      var last = cs.length ? cs[cs.length - 1].createdAt : t.createdAt;
+      return { replies: cs.length, people: Object.keys(who).length, last: last > t.createdAt ? last : t.createdAt };
+    }
+    var whoMap = g ? Object.assign({}, g.who) : {};
+    if (t.publishedBy !== C.D.CATALOG_PUBLISHER) whoMap[t.publishedBy] = true;
+    var lastAt = g && g.last > t.createdAt ? g.last : t.createdAt;
+    return { replies: g ? g.replies : 0, people: Object.keys(whoMap).length, last: lastAt };
+  }
+
+  function isQuestion(t) { return t.type === "pregunta" || t.title.indexOf("?") > -1 || t.title.indexOf("¿") > -1; }
+  function isBusy(s) { return s.replies >= 4 && s.people >= 3; }
+  function needsAnswer(t) { return t.type === "pregunta" && !t.resolved && t.status === "open"; }
+
+  function topicList() {
+    var T = C.S.t, q = C.norm(T.q.trim()), grouped = buildTopicStatsMap();
+    var rows = allTopics().map(function (t) { return { t: t, s: topicStatsFrom(t, grouped) }; }).filter(function (r) {
+      var t = r.t, s = r.s;
+      if (q && C.norm([t.title, t.prompt, t.authorName, t.tags.join(" ")].join(" ")).indexOf(q) < 0) return false;
+      if (T.type && (t.type || "libre") !== T.type) return false;
+      if (T.themes.length && T.themes.indexOf(t.theme) < 0) return false;
+      if (T.flags.indexOf("questions") > -1 && !isQuestion(t)) return false;
+      if (T.flags.indexOf("debates") > -1 && !(t.type === "debate" && t.status === "open")) return false;
+      if (T.flags.indexOf("busy") > -1 && !isBusy(s)) return false;
+      if (T.flags.indexOf("noreply") > -1 && s.replies > 0) return false;
+      if (T.order === "unresolved" && !needsAnswer(t)) return false;
+      return true;
+    });
+    var val = T.order === "active" ? function (r) { return Date.parse(r.s.last); }
+      : T.order === "commented" ? function (r) { return r.s.replies; }
+      : T.order === "popular" ? function (r) { return r.s.people * 2 + r.s.replies; }
+      : function (r) { return Date.parse(r.t.createdAt); };
+    return rows.sort(function (a, b) { return val(b) - val(a) || (a.t.createdAt < b.t.createdAt ? 1 : -1); });
+  }
+
+  function tCount(T) { return (T.type ? 1 : 0) + T.themes.length + T.flags.length; }
+
+  function tActive() {
+    var T = C.S.t, out = [], D = C.D;
+    if (T.q.trim()) out.push({ id: "q:", label: "“" + T.q.trim() + "”" });
+    if (T.type) out.push({ id: "type:" + T.type, label: labelOf(D.CONV_TYPES, T.type) });
+    T.themes.forEach(function (t) { out.push({ id: "themes:" + t, label: labelOf(D.CONV_THEMES, t) }); });
+    T.flags.forEach(function (f) { out.push({ id: "flags:" + f, label: labelOf(T_FLAGS, f) }); });
+    return out;
+  }
+
+  function topicBadges(t, s) {
+    return (isBusy(s) ? '<span class="badge">En marcha</span>' : "") +
+      (t.resolved ? '<span class="badge badge--quiet">Resuelta</span>' : "") +
+      (t.status === "closed" ? '<span class="badge badge--quiet">Cerrado</span>' : "");
+  }
+  function plural(n, one, many) { return "<b>" + n + "</b> " + (n === 1 ? one : many); }
+
+  function convCard(r) {
+    var t = r.t, s = r.s, hot = isBusy(s), esc = C.esc, D = C.D;
+    return '<article class="conv surface' + (hot ? " conv--hot" : "") + '">' +
+      '<button class="conv__main" data-act="pickTopic" data-id="' + esc(t.id) + '">' +
+        '<span class="conv__top"><span class="conv__type">' + esc(labelOf(D.CONV_TYPES, t.type || "libre")) + "</span>" + topicBadges(t, s) + "</span>" +
+        '<span class="conv__title">' + esc(t.title) + "</span>" +
+        (t.prompt ? '<span class="conv__prompt">' + esc(t.prompt) + "</span>" : "") +
+        '<span class="conv__meta">' + esc(t.authorName) + " · " + esc(fmtDate(t.createdAt)) + (t.theme ? " · " + esc(labelOf(D.CONV_THEMES, t.theme)) : "") + "</span>" +
+        (t.tags.length ? '<span class="conv__tags">' + t.tags.map(function (g) { return "#" + esc(g); }).join(" ") + "</span>" : "") +
+      "</button>" +
+      '<div class="conv__foot"><span class="conv__stats">' + plural(s.replies, "respuesta", "respuestas") + " · " + plural(s.people, "participante", "participantes") +
+        " · " + (s.replies ? "última respuesta " + esc(ago(s.last)) : "sin respuestas aún") + "</span>" +
+        (t.status === "open" ? actBtn("replyTopic", t.id, "Responder") : "") + "</div></article>";
+  }
+
+  function renderConvs() {
+    var rows = topicList(), act = tActive();
+    C.$("#tmeta").innerHTML = stripHtml(act, "tf", "tClear") +
+      '<p class="muted" aria-live="polite">' + rows.length + (rows.length === 1 ? " conversación" : " conversaciones") + "</p>";
+    C.$("#convs").innerHTML = rows.length
+      ? rows.map(convCard).join("")
+      : '<div class="stack"><p class="empty">' + (act.length ? "Ninguna conversación reúne todos esos filtros." : "Aún no hay conversaciones. Abre la primera con «Nuevo tema».") + "</p>" +
+        (act.length ? '<button class="btn btn--sm" data-act="tClear">Limpiar filtros</button>' : "") + "</div>";
+  }
+
+  function renderTopic(t) {
+    var s = topicStatsFrom(t, null), map = entryMap();
+    var related = t.entryIds.map(function (id) { return map[id]; }).filter(Boolean);
+    var mine = C.ST.topics().some(function (x) { return x.id === t.id; });
+    var esc = C.esc, D = C.D;
+    C.$("#view-tertulia").innerHTML =
+      '<div class="stack">' +
+        '<div class="row"><button class="btn btn--sm" data-act="backTopics">‹ Conversaciones</button><span class="grow"></span>' +
+          (t.status === "open" ? '<button class="btn btn--sm btn--on" data-act="focusReply">Responder</button>' : "") + "</div>" +
+        '<article class="conv conv--detail surface">' +
+          '<div class="conv__top"><span class="conv__type">' + esc(labelOf(D.CONV_TYPES, t.type || "libre")) + "</span>" + topicBadges(t, s) + "</div>" +
+          '<h3 class="conv__title">' + esc(t.title) + "</h3>" +
+          (t.prompt ? '<p class="conv__prompt conv__prompt--full">' + esc(t.prompt) + "</p>" : "") +
+          '<p class="conv__meta">' + esc(t.authorName) + " · " + esc(fmtDate(t.createdAt)) + (t.theme ? " · " + esc(labelOf(D.CONV_THEMES, t.theme)) : "") + "</p>" +
+          (t.tags.length ? '<p class="conv__tags">' + t.tags.map(function (g) { return "#" + esc(g); }).join(" ") + "</p>" : "") +
+          '<p class="conv__stats">' + plural(s.replies, "respuesta", "respuestas") + " · " + plural(s.people, "participante", "participantes") + "</p>" +
+          (mine && t.type === "pregunta" ? '<button class="btn btn--sm" data-act="resolveTopic" data-id="' + esc(t.id) + '">' + (t.resolved ? "Reabrir pregunta" : "Marcar como resuelta") + "</button>" : "") +
+          (related.length ? '<div class="stack"><span class="muted">Lecturas relacionadas</span>' +
+            related.map(function (e) { return actBtn("comments", e.id, esc(snippet(e))); }).join("") + "</div>" : "") +
+          threadHtml("topic", t.id, t.status === "closed") +
+        "</article>" +
+      "</div>";
+  }
+
+  function renderTertulia() {
+    var t = C.S.topicId && topicById(C.S.topicId);
+    if (t) { renderTopic(t); return; }
+    C.S.topicId = null;
+    var T = C.S.t, D = C.D;
+    var panel = T.open
+      ? '<div class="fpanel surface">' +
+          fgroup("Tipo de conversación", fchips("tf", "type", D.CONV_TYPES, T.type)) +
+          fgroup("Categoría temática (varias a la vez)", fchips("tf", "themes", D.CONV_THEMES, T.themes)) +
+          fgroup("Mostrar solo", fchips("tf", "flags", T_FLAGS, T.flags)) +
+        "</div>" : "";
+    C.$("#view-tertulia").innerHTML =
+      '<div class="stack">' +
+        '<div class="row"><h2 class="grow">Tertulia</h2>' +
+          '<button class="btn btn--sm" data-act="randomTopic">Al azar</button>' +
+          '<button class="btn btn--sm btn--primary-inline" data-act="newTopic">Nuevo tema</button></div>' +
+        '<p class="muted">Un espacio para preguntar, debatir y responder entre todos.</p>' +
+        '<div class="row"><label class="sr-only" for="tsearch">Buscar conversaciones</label>' +
+          '<input id="tsearch" type="search" class="grow" placeholder="Buscar conversaciones" value="' + C.esc(T.q) + '">' + toggleBtn("tToggle", T.open, tCount(T)) + "</div>" +
+        '<div class="chips nowrap-scroll" role="group" aria-label="Ordenar conversaciones">' + fchips("tf", "order", T_ORDERS, T.order) + "</div>" +
+        panel + '<div id="tmeta" class="stack"></div><div class="feed" id="convs"></div>' +
+      "</div>";
+    renderConvs();
+  }
+
+  /* ---------- Vista: Biblioteca ---------- */
+
+  function renderLibrary() {
+    var map = entryMap(), counts = commentCountsMap();
+    var saved = C.ST.saved().reverse().map(function (id) { return map[id]; }).filter(Boolean);
+    var allMine = C.ST.entries().slice().sort(newestFirst);
+    var published = allMine.filter(function (e) { return e.visibility !== "private"; });
+    var drafts = allMine.filter(function (e) { return e.visibility === "private"; });
+    var tabs = [
+      ["saved", "Guardados (" + saved.length + ")"],
+      ["mine", "Mis escritos (" + published.length + ")"],
+      ["drafts", "Borradores (" + drafts.length + ")"]
+    ];
+    var body;
+
+    if (C.S.lib === "saved") {
+      body = saved.length
+        ? '<div class="feed">' + saved.map(function (e) { return entryCard(e, null, counts); }).join("") + "</div>"
+        : '<p class="empty">Aún no guardas nada. Toca Guardar en cualquier lectura que te guste.</p>';
+    } else if (C.S.lib === "mine") {
+      body = published.length
+        ? '<div class="feed">' + published.map(function (e) { return entryCard(e, null, counts); }).join("") + "</div>"
+        : '<p class="empty">Todavía no has publicado ningún escrito. Usa el botón + para empezar.</p>';
+    } else {
+      body = drafts.length
+        ? '<div class="feed">' + drafts.map(function (e) { return entryCard(e, null, counts); }).join("") + "</div>"
+        : '<p class="empty">No tienes borradores guardados. Al escribir, elige visibilidad "Solo yo / Privado" para guardarlo aquí.</p>';
+    }
+
+    C.$("#view-library").innerHTML =
+      '<div class="stack"><div class="chips nowrap-scroll" role="group" aria-label="Biblioteca">' + chipsHtml(tabs, C.S.lib, "lib") + "</div>" + body + "</div>";
+  }
+
+  /* ---------- Vista: Ajustes ---------- */
+
+  function switchRow(key, label, hint, on) {
+    return '<label class="switch"><span class="switch__text">' + C.esc(label) + '<span class="field__hint">' + C.esc(hint) + "</span></span>" +
+      '<input type="checkbox" role="switch" data-pref="' + key + '"' + (on ? " checked" : "") + "></label>";
+  }
+
+  function chipRow(label, key, options, current) {
+    return '<div class="field"><span class="field__label">' + C.esc(label) + '</span>' +
+      '<div class="chips nowrap-scroll" role="group" aria-label="' + C.esc(label) + '">' +
+      options.map(function (o) {
+        return '<button class="chip" data-act="setPref" data-id="' + key + ":" + o[0] + '" aria-pressed="' + (o[0] === current) + '">' + C.esc(o[1]) + "</button>";
+      }).join("") + "</div></div>";
+  }
+
+  function accountHtml() {
+    return '<div class="surface stack"><div class="row"><h3 class="grow">Cuenta y sincronización</h3>' +
+      '<span class="badge badge--quiet">Modo local · Sin sincronizar</span></div>' +
+      '<p class="muted">Todo vive en este dispositivo y funciona sin conexión. Con una cuenta (próximamente) podrás sincronizar entre dispositivos y publicar con tu perfil.</p>' +
+      '<button class="btn" data-act="account">Crear cuenta o iniciar sesión · Próximamente</button></div>';
+  }
+
+  function captureProfileDraft(form) {
+    if (!form) return;
+    C.S.profileDraft = {
+      signature: form.elements.signature ? form.elements.signature.value : "",
+      handle: form.elements.handle ? form.elements.handle.value : "",
+      bio: form.elements.bio ? form.elements.bio.value : "",
+      location: form.elements.location ? form.elements.location.value : ""
+    };
+  }
+
+  function profileHtml() {
+    var p = C.ST.profile(), L = C.ST.LIMITS, d = C.S.profileDraft, esc = C.esc;
+    var sigVal = d ? d.signature : (p.signature === "Tú" ? "" : p.signature);
+    var handleVal = d ? d.handle : p.handle;
+    var bioVal = d ? d.bio : p.bio;
+    var locVal = d ? d.location : p.location;
+    var prevName = sigVal.trim() || "Tú";
+    var locs = LOCATIONS.slice();
+    if (locVal && locs.indexOf(locVal) < 0) locs.push(locVal);
+    return '<form class="surface form" data-form="profile" novalidate><h3>Perfil público de autor</h3>' +
+      '<div class="row"><span class="avatar" id="avatar" aria-hidden="true">' + esc(initials(prevName)) + "</span>" +
+        '<div class="byline grow"><b id="prev-name">' + esc(prevName) + '</b><span id="prev-handle">' + (handleVal ? "@" + esc(handleVal) : "Sin identificador") + "</span></div></div>" +
+      '<div class="field"><label for="inp-signature">Firma de autor</label>' +
+        '<input id="inp-signature" name="signature" maxlength="40" value="' + esc(sigVal) + '" placeholder="Tu nombre o seudónimo" autocomplete="nickname"></div>' +
+      '<div class="field"><label for="inp-handle">Identificador (@usuario)</label>' +
+        '<input id="inp-handle" name="handle" maxlength="' + L.handle + '" value="' + esc(handleVal) + '" placeholder="usuario" autocapitalize="none" autocorrect="off" spellcheck="false">' +
+        '<span class="field__hint">3 a ' + L.handle + " caracteres: minúsculas, números y guion bajo. Será único cuando existan las cuentas; por ahora solo se guarda aquí.</span></div>" +
+      '<div class="field"><label for="inp-bio">Biografía breve</label>' +
+        '<textarea id="inp-bio" name="bio" class="textarea--short" maxlength="' + L.bio + '">' + esc(bioVal) + "</textarea>" +
+        '<span class="counter" id="bio-count">' + bioVal.length + "/" + L.bio + "</span></div>" +
+      '<div class="field"><label for="inp-location">País (opcional)</label><select id="inp-location" name="location">' +
+        locs.map(function (c) { return '<option value="' + esc(c) + '"' + (locVal === c ? " selected" : "") + ">" + esc(c || "Prefiero no compartir mi país") + "</option>"; }).join("") +
+      "</select>" +
+      '<span class="field__hint">Solo se guarda el país, nunca tu ciudad ni tu ubicación exacta. Cuando haya cuentas, se mostrará únicamente si eliges uno.</span></div>' +
+      '<button class="btn btn--primary" type="submit" id="btn-profile">Guardar perfil</button></form>';
+  }
+
+  function readingHtml() {
+    var cur = C.ST.theme(), pr = C.ST.prefs(), esc = C.esc;
+    var themes = THEMES.map(function (t) {
+      return '<button class="theme-opt" data-act="setTheme" data-id="' + t[0] + '" aria-pressed="' + (t[0] === cur) + '">' +
+        '<span class="swatch" aria-hidden="true">' + t[2].map(function (c) { return '<i style="background:' + c + '"></i>'; }).join("") + "</span>" +
+        "<span>" + esc(t[1]) + "</span></button>";
+    }).join("");
+    return '<div class="surface stack"><h3>Lectura y escritura</h3>' +
+      '<div class="field"><span class="field__label">Apariencia</span><div class="theme-grid" role="group" aria-label="Tema visual">' + themes + "</div></div>" +
+      chipRow("Tamaño de letra de lectura", "fontSize", FONT_OPTS, pr.fontSize) +
+      '<p class="post__text">La lectura se ajusta a tu medida.</p>' +
+      chipRow("Visibilidad al crear un escrito", "defaultVisibility", VIS_OPTS, pr.defaultVisibility) +
+      chipRow("Cambio de la lectura de Hoy", "dailyFreq", FREQ_OPTS, String(pr.dailyFreq)) +
+      '<p class="field__hint">' + esc(FREQ_HINT[pr.dailyFreq]) + "</p>" +
+    "</div>";
+  }
+
+  function privacyHtml() {
+    var pv = C.ST.privacy(), blocked = C.ST.blocked(), esc = C.esc;
+    var list = blocked.length
+      ? blocked.map(function (b) {
+          return '<div class="row"><span class="grow">' + esc(b.name) + ' <span class="muted">· ' + (b.kind === "blocked" ? "bloqueado" : "silenciado") + "</span></span>" +
+            actBtn("unblock", b.id, "Quitar") + "</div>";
+        }).join("")
+      : '<p class="muted">No has silenciado ni bloqueado a nadie. Cuando haya comunidad con cuentas, podrás gestionarlo desde aquí.</p>';
+    return '<div class="surface stack"><h3>Privacidad y moderación</h3>' +
+      switchRow("allowComments", "Permitir comentarios en mis escritos públicos", "Si lo apagas, tus escritos se leen sin formulario de comentarios.", pv.allowComments) +
+      switchRow("dailyEligible", "Permitir que mis textos sean destacados en Hoy", "Si lo apagas, tus textos salen de la rotación de Hoy.", pv.dailyEligible) +
+      '<div class="stack"><span class="field__label">Autores silenciados y bloqueados</span>' + list + "</div></div>";
+  }
+
+  function dataHtml() {
+    var ST = C.ST, es = ST.entries(), pub = es.filter(function (e) { return e.visibility === "public"; }).length;
+    var last = ST.lastBackup();
+    var stats = [["Publicados", pub], ["Borradores", es.length - pub], ["Guardados", ST.saved().length], ["Comentarios", ST.comments().length], ["Temas", ST.topics().length]];
+    return '<div class="surface stack"><h3>Respaldo y control de datos</h3>' +
+      '<div class="stats">' + stats.map(function (s) { return '<div class="stat"><b>' + s[1] + "</b><span>" + s[0] + "</span></div>"; }).join("") + "</div>" +
+      '<p class="muted">Último respaldo: ' + (last ? C.esc(new Date(last).toLocaleDateString("es-DO", { day: "numeric", month: "short", year: "numeric" })) : "nunca") +
+      ". Al importar, el archivo se suma a lo que ya tienes en este dispositivo.</p>" +
+      '<button class="btn btn--primary" data-act="export">Exportar respaldo</button>' +
+      '<button class="btn" data-act="import">Importar respaldo</button>' +
+      '<button class="btn btn--text btn--danger" data-act="resetData">Restablecer datos locales…</button></div>';
+  }
+
+  function syncProfilePreview() {
+    var s = C.$("#inp-signature"), h = C.$("#inp-handle");
+    if (!s || !h) return;
+    var name = s.value.trim() || "Tú";
+    C.$("#avatar").textContent = initials(name);
+    C.$("#prev-name").textContent = name;
+    C.$("#prev-handle").textContent = h.value ? "@" + h.value : "Sin identificador";
+  }
+
+  function renderSettings() {
+    C.$("#view-settings").innerHTML = '<div class="stack">' + accountHtml() + profileHtml() + readingHtml() + privacyHtml() + dataHtml() + "</div>";
+  }
+
+  /* ---------- Paneles y formularios ---------- */
+
+  function commentsPanel(entryId) {
+    var e = entryById(entryId);
+    if (!e) return { title: "Comentarios", html: '<p class="empty">Esta lectura ya no existe.</p>' };
+    var off = e.publishedBy === C.D.LOCAL_USER_ID && !C.ST.privacy().allowComments
+      ? "Los comentarios están desactivados en tus escritos (Ajustes › Privacidad)." : false;
+    var saved = C.ST.isSaved(e.id);
+    var bar = '<div class="post__foot">' + likeBtn(e) + actBtn("save", e.id, withCount(saved ? "Guardado" : "Guardar", savesOf(e))) +
+      actBtn("copy", e.id, "Copiar") + actBtn("shareImage", e.id, "Imagen") + "</div>";
+    return { title: "Comentarios", html: entryCard(e, { bare: true }) + bar + threadHtml("entry", e.id, off) };
+  }
+
+  function pickSet(name, label, pairs, chosen) {
+    return '<fieldset class="pickset"><legend class="field__label">' + C.esc(label) + ' <span class="field__hint">(hasta ' + C.ST.LIMITS.pick + ")</span></legend>" +
+      '<div class="chips pickset__chips">' + pairs.map(function (p) {
+        return '<label class="pick"><input type="checkbox" name="' + name + '" value="' + p[0] + '"' + (chosen.indexOf(p[0]) > -1 ? " checked" : "") + "><span>" + C.esc(p[1]) + "</span></label>";
+      }).join("") + "</div></fieldset>";
+  }
+
+  function optionsHtml(pairs, current) {
+    return pairs.map(function (p) { return '<option value="' + p[0] + '"' + (p[0] === current ? " selected" : "") + ">" + C.esc(p[1]) + "</option>"; }).join("");
+  }
+
+  function entryFormHtml(entry, preset) {
+    var ST = C.ST, D = C.D, esc = C.esc;
+    var v = entry || {
+      kind: "poem", title: "", text: "", authorName: ST.signature(), source: "", tags: [], genres: [], themes: [],
+      visibility: (preset && preset.visibility) || "private",
+      dailyCandidate: !!(preset && preset.daily)
+    };
+    var type = entry ? typeOf(entry) : "";
+    var L = ST.LIMITS;
+    var hasClass = (v.genres || []).length || (v.themes || []).length;
+
+    return '<form class="form" data-form="entry" data-id="' + esc(entry ? entry.id : "") + '">' +
+      '<div class="field"><label for="f-title">Título (opcional)</label><input id="f-title" name="title" maxlength="' + L.title + '" value="' + esc(v.title) + '"></div>' +
+      '<div class="field"><label for="f-text">Contenido</label><textarea id="f-text" name="text" maxlength="' + L.text + '" placeholder="Escribe aquí…" required>' + esc(v.text) + "</textarea></div>" +
+      '<div class="field"><label for="f-type">Tipo de escrito</label><select id="f-type" name="type" required>' +
+        '<option value=""' + (type ? "" : " selected") + " disabled>Elige un tipo</option>" + optionsHtml(D.WRITING_TYPES, type) + "</select></div>" +
+      '<details class="more"' + (hasClass ? " open" : "") + "><summary>Género y temática (opcional)</summary><div class=\"form\">" +
+        pickSet("genres", "Género", D.GENRES, v.genres || []) + pickSet("themes", "Temática", D.LIT_THEMES, v.themes || []) + "</div></details>" +
+      '<div class="field"><label for="f-tags">Etiquetas (hasta ' + FORM_TAGS + ', separadas por coma)</label><input id="f-tags" name="tags" value="' + esc((v.tags || []).join(", ")) + '" placeholder="lluvia, ausencia"></div>' +
+      '<div class="field"><span class="field__label" id="f-vis">Visibilidad</span>' +
+        '<div class="segmented" role="radiogroup" aria-labelledby="f-vis">' +
+          '<label><input type="radio" name="visibility" value="private"' + (v.visibility === "private" ? " checked" : "") + "><span>Solo yo</span></label>" +
+          '<label><input type="radio" name="visibility" value="public"' + (v.visibility === "public" ? " checked" : "") + "><span>Público</span></label>" +
+        "</div></div>" +
+      '<details class="more"' + (v.source || v.dailyCandidate ? " open" : "") + "><summary>Más detalles</summary><div class=\"form\">" +
+        '<div class="field"><label for="f-author">Autor o firma</label><input id="f-author" name="authorName" maxlength="' + L.name + '" value="' + esc(v.authorName) + '"></div>' +
+        '<div class="field"><label for="f-source">Obra o fuente (opcional)</label><input id="f-source" name="source" maxlength="' + L.source + '" value="' + esc(v.source) + '"></div>' +
+        '<label class="check"><input type="checkbox" name="daily"' + (v.dailyCandidate ? " checked" : "") + ">" +
+          '<span>Candidato a Fragmento Diario<br><span class="field__hint">Solo textos públicos de ' + DAILY_MIN + " a " + DAILY_MAX + " caracteres.</span></span></label>" +
+      "</div></details>" +
+      '<button class="btn btn--primary" type="submit">' + (entry ? "Guardar cambios" : "Guardar escrito") + "</button></form>";
+  }
+
+  function syncEntryForm(form) {
+    var pub = form.elements.visibility.value === "public";
+    var daily = form.elements.daily;
+    daily.disabled = !pub;
+    if (!pub) daily.checked = false;
+  }
+
+  function topicFormHtml() {
+    var L = C.ST.LIMITS, D = C.D;
+    return '<form class="form" data-form="topic">' +
+      '<div class="field"><label for="t-title">Título o pregunta</label><input id="t-title" name="title" maxlength="' + L.topicTitle + '" placeholder="¿Qué quieres conversar?" required></div>' +
+      '<div class="field"><label for="t-prompt">Descripción (opcional)</label><textarea id="t-prompt" class="textarea--short" name="prompt" maxlength="' + L.topicPrompt + '"></textarea></div>' +
+      '<div class="field"><label for="t-type">Tipo de conversación</label><select id="t-type" name="type">' + optionsHtml(D.CONV_TYPES, "libre") + "</select></div>" +
+      '<div class="field"><label for="t-theme">Categoría temática</label><select id="t-theme" name="theme" required><option value="" selected disabled>Elige una categoría</option>' + optionsHtml(D.CONV_THEMES, "") + "</select></div>" +
+      '<div class="field"><label for="t-tags">Etiquetas (hasta ' + FORM_TAGS + ', separadas por coma)</label><input id="t-tags" name="tags"></div>' +
+      '<button class="btn btn--primary" type="submit">Abrir tema</button></form>';
+  }
+
+  function resetPanelHtml() {
+    return '<form class="form" data-form="reset">' +
+      "<p>Se borrarán de este dispositivo tus escritos, borradores, comentarios, temas y guardados. El catálogo de Verba no se toca. No se puede deshacer.</p>" +
+      '<button class="btn" type="button" data-act="export">Descargar un respaldo antes</button>' +
+      '<label class="check"><input type="checkbox" name="profile"><span>También restablecer perfil, apariencia y preferencias</span></label>' +
+      '<div class="field"><label for="r-word">Escribe ' + RESET_WORD + ' para confirmar</label><input id="r-word" name="word" autocomplete="off" autocapitalize="characters"></div>' +
+      '<button class="btn btn--primary btn--warn" type="submit" id="r-go" disabled>Restablecer datos locales</button></form>';
+  }
+
+  function exportFallbackPanelHtml(json) {
+    return '<div class="stack">' +
+      '<p class="muted">Este entorno no permite descargar archivos ni copiar automáticamente. Selecciona todo el contenido JSON y guárdalo manualmente en un lugar seguro.</p>' +
+      '<div class="field"><label for="export-json-box">Contenido del respaldo (JSON)</label>' +
+        '<textarea id="export-json-box" class="textarea--short" rows="8" readonly>' + C.esc(json) + "</textarea></div>" +
+      '<button class="btn btn--primary" type="button" data-act="copyBackupJson">Copiar JSON</button>' +
+      '<button class="btn" type="button" data-act="selectBackupJson">Seleccionar todo</button>' +
+    "</div>";
+  }
+
+  V.views = {
+    init: function (ctx) { C = ctx; },
+    FORM_TAGS: FORM_TAGS,
+    RESET_WORD: RESET_WORD,
+    cFresh: cFresh,
+    tFresh: tFresh,
+    setFilter: setFilter,
+    allComments: allComments,
+    allTopics: allTopics,
+    entryById: entryById,
+    topicById: topicById,
+    sig: sig,
+    typeOf: typeOf,
+    likesOf: likesOf,
+    savesOf: savesOf,
+    withCount: withCount,
+    dailyIssue: dailyIssue,
+    chipsHtml: chipsHtml,
+    commentDraftKey: commentDraftKey,
+    commentForm: commentForm,
+    commentsPanel: commentsPanel,
+    entryFormHtml: entryFormHtml,
+    topicFormHtml: topicFormHtml,
+    resetPanelHtml: resetPanelHtml,
+    exportFallbackPanelHtml: exportFallbackPanelHtml,
+    syncEntryForm: syncEntryForm,
+    captureProfileDraft: captureProfileDraft,
+    syncProfilePreview: syncProfilePreview,
+    renderFeed: renderFeed,
+    renderConvs: renderConvs,
+    render: {
+      today: renderToday,
+      community: renderCommunity,
+      tertulia: renderTertulia,
+      library: renderLibrary,
+      settings: renderSettings
+    }
+  };
+})(window);

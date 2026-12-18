@@ -21,13 +21,14 @@
     comments: "verba.v2.comments",
     topics: "verba.v2.topics",
     saved: "verba.v2.saved",
+    liked: "verba.v2.liked",
     meta: "verba.v2.meta"
   };
   var LEGACY_KEYS = { mine: "mine", favorites: "fav2" };   // versión 1 de Verba
 
   var LIMITS = {
     text: 2000, title: 120, name: 80, source: 120,
-    tag: 24, tags: 8, comment: 1000, topicTitle: 140, topicPrompt: 500, id: 80,
+    tag: 24, tags: 8, pick: 3, comment: 1000, topicTitle: 140, topicPrompt: 500, id: 80,
     bio: 160, handle: 20
   };
 
@@ -35,7 +36,7 @@
   var LOCAL = "u-local";
   var reserved = new Set();           // ids de catálogo/mock: un respaldo no puede pisarlos
   var errorHandler = function () {};
-  var state = { entries: [], comments: [], topics: [], saved: [], meta: {} };
+  var state = { entries: [], comments: [], topics: [], saved: [], liked: [], meta: {} };
 
   /* ---------- localStorage seguro ---------- */
 
@@ -78,10 +79,25 @@
     return out.slice(0, LIMITS.tags);
   }
 
+  /* Claves de clasificación: solo valen las del catálogo de data.js; lo demás se descarta. */
+  function validKey(pairs, k) {
+    for (var i = 0; i < pairs.length; i++) if (pairs[i][0] === k) return true;
+    return false;
+  }
+  function cleanKeys(list, pairs, max) {
+    var out = [];
+    (Array.isArray(list) ? list : []).forEach(function (k) {
+      k = typeof k === "string" ? k : "";
+      if (validKey(pairs, k) && out.indexOf(k) === -1) out.push(k);
+    });
+    return out.slice(0, max);
+  }
+  function count(v) { return Math.max(0, parseInt(v, 10) || 0); }
+
   function sanitizeEntry(r) {
-    if (!r || typeof r !== "object") return null;
+    if (!r || typeof r !== "object" || r.isMock === true) return null;
     var id = str(r.id, LIMITS.id), text = str(r.text, LIMITS.text);
-    if (!id || !text || !has(D.KINDS, r.kind)) return null;
+    if (!id || reserved.has(id) || !text || !has(D.KINDS, r.kind)) return null;
 
     var visibility = r.visibility === "public" ? "public" : "private";
     var candidate = !!r.dailyCandidate;
@@ -101,14 +117,18 @@
       dailyCandidate: candidate,
       dailyStatus: status,
       savedCount: Math.max(0, parseInt(r.savedCount, 10) || 0),
-      tags: cleanTags(r.tags)
+      tags: cleanTags(r.tags),
+      type: validKey(D.WRITING_TYPES, r.type) ? r.type : "",      // v2: vacío = se deriva de kind
+      genres: cleanKeys(r.genres, D.GENRES, LIMITS.pick),
+      themes: cleanKeys(r.themes, D.LIT_THEMES, LIMITS.pick),
+      likeCount: count(r.likeCount)
     };
   }
 
   function sanitizeComment(r) {
-    if (!r || typeof r !== "object") return null;
+    if (!r || typeof r !== "object" || r.isMock === true) return null;
     var id = str(r.id, LIMITS.id), targetId = str(r.targetId, LIMITS.id), text = str(r.text, LIMITS.comment);
-    if (!id || !targetId || !text) return null;
+    if (!id || reserved.has(id) || !targetId || !text) return null;
     if (r.targetType !== "entry" && r.targetType !== "topic") return null;
     return {
       id: id,
@@ -123,9 +143,9 @@
   }
 
   function sanitizeTopic(r) {
-    if (!r || typeof r !== "object") return null;
+    if (!r || typeof r !== "object" || r.isMock === true) return null;
     var id = str(r.id, LIMITS.id), title = str(r.title, LIMITS.topicTitle);
-    if (!id || !title) return null;
+    if (!id || reserved.has(id) || !title) return null;
     return {
       id: id,
       title: title,
@@ -136,7 +156,10 @@
       visibility: r.visibility === "private" ? "private" : "public",
       status: r.status === "closed" ? "closed" : "open",
       entryIds: (Array.isArray(r.entryIds) ? r.entryIds : []).map(function (x) { return str(x, LIMITS.id); }).filter(Boolean),
-      tags: cleanTags(r.tags)
+      tags: cleanTags(r.tags),
+      type: validKey(D.CONV_TYPES, r.type) ? r.type : "",         // v2
+      theme: validKey(D.CONV_THEMES, r.theme) ? r.theme : "",
+      resolved: r.resolved === true
     };
   }
 
@@ -206,13 +229,13 @@
   }
 
   /* Reglas de merge (importación): el respaldo gana si el id ya existe. */
-  function mergeList(name, incoming, fn) {
+  function mergeList(targetList, incoming, fn) {
     var count = 0;
     cleanList(incoming, fn).forEach(function (item) {
       if (reserved.has(item.id)) return;
       item.publishedBy = LOCAL;                  // un respaldo solo trae lo que es de esta persona
-      var i = indexOfId(state[name], item.id);
-      if (i > -1) state[name][i] = item; else state[name].push(item);
+      var i = indexOfId(targetList, item.id);
+      if (i > -1) targetList[i] = item; else targetList.push(item);
       count++;
     });
     return count;
@@ -273,6 +296,7 @@
       state.comments = cleanList(read(KEYS.comments, []), sanitizeComment);
       state.topics = cleanList(read(KEYS.topics, []), sanitizeTopic);
       state.saved = sanitizeIds(read(KEYS.saved, []));
+      state.liked = sanitizeIds(read(KEYS.liked, []));
       var meta = read(KEYS.meta, {});
       state.meta = meta && typeof meta === "object" && !Array.isArray(meta) ? meta : {};
       migrateLegacy();
@@ -348,8 +372,8 @@
     /** Borra escritos, comentarios, temas y guardados. Con {profile:true} también perfil y preferencias.
         Mantiene meta.migrated para que las claves antiguas ("mine", "fav2") no se reimporten. */
     resetLocal: function (opts) {
-      state.entries = []; state.comments = []; state.topics = []; state.saved = [];
-      ["entries", "comments", "topics", "saved"].forEach(function (n) { persist(n); });
+      state.entries = []; state.comments = []; state.topics = []; state.saved = []; state.liked = [];
+      ["entries", "comments", "topics", "saved", "liked"].forEach(function (n) { persist(n); });
       if (opts && opts.profile) state.meta = {};
       state.meta.migrated = true;
       persist("meta");
@@ -372,7 +396,7 @@
     hasEntry: function (id) { return indexOfId(state.entries, id) > -1; },
     addEntry: function (fields) {
       var entry = sanitizeEntry(Object.assign({}, fields, {
-        id: newId("e"), publishedBy: LOCAL, createdAt: new Date().toISOString(), savedCount: 0
+        id: newId("e"), publishedBy: LOCAL, createdAt: new Date().toISOString(), savedCount: 0, likeCount: 0
       }));
       if (!entry) return null;
       state.entries.push(entry);
@@ -384,7 +408,7 @@
       if (i < 0) return null;
       var old = state.entries[i];
       var entry = sanitizeEntry(Object.assign({}, old, fields, {
-        id: old.id, publishedBy: old.publishedBy, createdAt: old.createdAt, savedCount: old.savedCount
+        id: old.id, publishedBy: old.publishedBy, createdAt: old.createdAt, savedCount: old.savedCount, likeCount: old.likeCount
       }));
       if (!entry) return null;
       state.entries[i] = entry;
@@ -397,7 +421,8 @@
       state.entries.splice(i, 1);
       state.comments = state.comments.filter(function (c) { return !(c.targetType === "entry" && c.targetId === id); });
       state.saved = state.saved.filter(function (s) { return s !== id; });
-      persist("entries"); persist("comments"); persist("saved");
+      state.liked = state.liked.filter(function (s) { return s !== id; });
+      persist("entries"); persist("comments"); persist("saved"); persist("liked");
       return true;
     },
 
@@ -431,6 +456,14 @@
       persist("topics");
       return t;
     },
+    /** Solo el autor (temas creados en este dispositivo) marca o desmarca "resuelta". */
+    setTopicResolved: function (id, resolved) {
+      var i = indexOfId(state.topics, id);
+      if (i < 0) return null;
+      state.topics[i].resolved = !!resolved;
+      persist("topics");
+      return state.topics[i];
+    },
 
     /* Guardados: lista de ids, el más reciente al final */
     saved: function () { return state.saved.slice(); },
@@ -439,6 +472,16 @@
       var i = state.saved.indexOf(id);
       if (i > -1) state.saved.splice(i, 1); else state.saved.push(id);
       persist("saved");
+      return i < 0;
+    },
+
+    /* Me gusta propios: lista de ids (el contador de otras personas vive en Entry.likeCount) */
+    liked: function () { return state.liked.slice(); },
+    isLiked: function (id) { return state.liked.indexOf(id) > -1; },
+    toggleLiked: function (id) {
+      var i = state.liked.indexOf(id);
+      if (i > -1) state.liked.splice(i, 1); else state.liked.push(id);
+      persist("liked");
       return i < 0;
     },
 
@@ -456,29 +499,42 @@
         entries: state.entries,
         comments: state.comments,
         topics: state.topics,
-        saved: state.saved
+        saved: state.saved,
+        liked: state.liked
       };
     },
     exportJSON: function () { return JSON.stringify(api.exportBackup(), null, 2); },
 
-    /** Suma un respaldo a lo existente. Lanza Error con un mensaje claro si no es válido. */
+    /** Suma un respaldo a lo existente de forma atómica. Lanza Error con un mensaje claro si falla o no hay espacio. */
     importBackup: function (text) {
+      if (typeof text !== "string" || !text.trim()) throw new Error("El archivo no es un JSON válido.");
       var data;
       try { data = JSON.parse(text); } catch (e) { throw new Error("El archivo no es un JSON válido."); }
-      if (!data || typeof data !== "object" || data.app !== "verba") throw new Error("Este archivo no parece un respaldo de Verba.");
-      if (typeof data.schema === "number" && data.schema > D.SCHEMA_VERSION) throw new Error("El respaldo es de una versión más nueva de Verba.");
+      if (!data || typeof data !== "object" || Array.isArray(data) || data.app !== "verba") {
+        throw new Error("Este archivo no parece un respaldo de Verba.");
+      }
+      if (typeof data.schema === "number" && data.schema > D.SCHEMA_VERSION) {
+        throw new Error("El respaldo es de una versión más nueva de Verba.");
+      }
 
+      var next = JSON.parse(JSON.stringify(state));
       var result = {
-        entries: mergeList("entries", data.entries, sanitizeEntry),
-        comments: mergeList("comments", data.comments, sanitizeComment),
-        topics: mergeList("topics", data.topics, sanitizeTopic),
-        saved: 0
+        entries: mergeList(next.entries, data.entries, sanitizeEntry),
+        comments: mergeList(next.comments, data.comments, sanitizeComment),
+        topics: mergeList(next.topics, data.topics, sanitizeTopic),
+        saved: 0,
+        theme: null
       };
       sanitizeIds(data.saved).forEach(function (id) {
-        if (state.saved.indexOf(id) === -1) { state.saved.push(id); result.saved++; }
+        if (next.saved.indexOf(id) === -1) { next.saved.push(id); result.saved++; }
       });
-      if (data.signature && !state.meta.signature) state.meta.signature = str(data.signature, LIMITS.name);
-            var m = state.meta, pf = data.profile && typeof data.profile === "object" ? data.profile : null;
+      sanitizeIds(data.liked).forEach(function (id) {
+        if (next.liked.indexOf(id) === -1) next.liked.push(id);
+      });
+
+      var m = next.meta;
+      if (data.signature && !m.signature) m.signature = str(data.signature, LIMITS.name);
+      var pf = data.profile && typeof data.profile === "object" ? data.profile : null;
       if (pf) {
         var h = normalizeHandle(pf.handle);
         if (!m.handle && h && api.isValidHandle(h)) m.handle = h;
@@ -488,8 +544,38 @@
       }
       if (data.prefs && !m.prefs) m.prefs = cleanPrefs(data.prefs);
       if (data.privacy && !m.privacy) m.privacy = cleanPrivacy(data.privacy);
+      if (typeof data.theme === "string" && THEME_IDS.indexOf(data.theme) > -1) {
+        m.theme = data.theme;
+        result.theme = data.theme;
+      }
 
-      persist("entries"); persist("comments"); persist("topics"); persist("saved"); persist("meta");
+      var keyNames = ["entries", "comments", "topics", "saved", "liked", "meta"];
+      var prevRaw = {};
+      var written = [];
+      keyNames.forEach(function (k) {
+        try { prevRaw[k] = root.localStorage.getItem(KEYS[k]); } catch (e) { prevRaw[k] = null; }
+      });
+
+      try {
+        keyNames.forEach(function (k) {
+          root.localStorage.setItem(KEYS[k], JSON.stringify(next[k]));
+          written.push(k);
+        });
+      } catch (err) {
+        written.forEach(function (k) {
+          try {
+            if (prevRaw[k] == null) root.localStorage.removeItem(KEYS[k]);
+            else root.localStorage.setItem(KEYS[k], prevRaw[k]);
+          } catch (rollbackErr) { /* mejor esfuerzo al revertir */ }
+        });
+        errorHandler(err);
+        var isQuota = err && (err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED" || err.code === 22 || err.code === 1014);
+        throw new Error(isQuota
+          ? "No se pudo importar: no hay espacio suficiente en este dispositivo."
+          : "No se pudo guardar el respaldo en el almacenamiento local.");
+      }
+
+      state = next;
       return result;
     }
   };

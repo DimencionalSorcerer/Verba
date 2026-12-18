@@ -29,6 +29,7 @@
   --fs-sm: 13px;
   --fs-md: 15px;
   --fs-lg: 17px;
+  --read-scale: 1;
 
   --r-lg: 22px;
   --r-md: 14px;
@@ -183,7 +184,6 @@ summary:focus-visible {
 
 .app__head { display: flex; align-items: center; gap: var(--gap-2); }
 .app__brand { font-family: var(--serif); font-size: 20px; font-weight: 600; letter-spacing: .01em; }
-.app__date { color: var(--soft); font-size: var(--fs-sm); }
 
 .views { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .view { min-height: 100%; }
@@ -318,12 +318,6 @@ summary:focus-visible {
 .post__tags { margin-top: var(--gap-2); }
 .post__foot { margin-top: var(--gap-2); display: flex; align-items: center; gap: var(--gap-3); flex-wrap: wrap; }
 
-/* — Tema de tertulia — */
-.topic { display: block; width: 100%; text-align: left; border: 0; }
-.topic__title { font-family: var(--serif); font-size: var(--fs-lg); font-weight: 600; line-height: 1.3; }
-.topic__prompt { margin-top: var(--gap-1); color: var(--soft); font-size: var(--fs-md); line-height: 1.45; }
-.topic__meta { margin-top: var(--gap-2); display: flex; gap: var(--gap-2); align-items: center; color: var(--soft); font-size: var(--fs-xs); }
-
 /* — Hilo de comentarios (un nivel de respuestas) — */
 .thread { display: flex; flex-direction: column; gap: var(--gap-2); margin-top: var(--gap-3); }
 .comment { padding-bottom: var(--gap-2); border-bottom: 1px solid var(--line); }
@@ -377,6 +371,32 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
 .panel { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; gap: var(--gap-3); padding: var(--gap-3); background: var(--card); border-radius: var(--r-lg); overflow-y: auto; }
 .panel__head { display: flex; justify-content: space-between; align-items: center; }
 
+.confirm-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: grid;
+  place-items: center;
+  padding: var(--gap-3);
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: var(--r-lg);
+}
+.confirm-box {
+  width: 100%;
+  max-width: 360px;
+  padding: var(--gap-3);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+}
+.confirm-box__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--gap-2);
+  margin-top: var(--gap-1);
+}
+
 .toast {
   position: fixed;
   left: 50%;
@@ -405,11 +425,11 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
 .more[open] > summary { margin-bottom: var(--gap-2); }
 
 /* Fondo con contraste y centrado cuando estás en Hoy */
-.app:has(#view-today:not([hidden])) {
+.app[data-view="today"] {
   background: var(--bg);
 }
 
-.app:has(#view-today:not([hidden])) .views {
+.app[data-view="today"] .views {
   display: flex;
   flex-direction: column;
 }
@@ -494,32 +514,36 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
   }
 }
 /* Comportamiento inteligente del botón + según la pestaña activa */
-.app:has(#view-tertulia:not([hidden])) header button,
-.app:has(#view-settings:not([hidden])) header button {
+.app[data-view="tertulia"] .app__head button,
+.app[data-view="settings"] .app__head button {
   display: none;
 }
 
-.app:has(#view-community:not([hidden])) header button,
-.app:has(#view-library:not([hidden])) header button {
-  position: fixed;
-  right: 22px;
-  bottom: 76px;
-  z-index: 20;
+.app[data-view="community"] .app__head button,
+.app[data-view="library"] .app__head button {
+  position: absolute;
+  right: var(--gap-3);
+  bottom: calc(var(--tap) + var(--gap-3) + 10px);
+  z-index: 3;
   width: 52px;
   height: 52px;
   font-size: 24px;
   background: var(--accent);
-  color:var(--on-accent);
+  color: var(--on-accent);
   border-color: transparent;
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
 }
 
-/* Alineación editorial en Lecturas relacionadas de Tertulia */
-#view-tertulia blockquote {
-  text-align: left;
-  border-left: 2px solid var(--accent);
-  padding-left: 12px;
-  margin-block: 8px 14px;
+@media (min-width: 900px) {
+  .app[data-view="community"] .app__head button,
+  .app[data-view="library"] .app__head button {
+    right: 24px;
+    bottom: 24px;
+  }
+}
+
+.app[data-panel="open"] .app__head button {
+  display: none;
 }
 /* 12 · Ajustes */
 .btn:disabled { opacity: .5; cursor: not-allowed; }
@@ -548,7 +572,7 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
 .stat span { color: var(--soft); font-size: var(--fs-xs); }
 
 /* 13 · Personalidad: fuente de títulos, comilla, separador, saludo */
-h2, .app__brand, .post__title, .topic__title, .stat b, .avatar, .greeting__title {
+h2, .app__brand, .post__title, .stat b, .avatar, .greeting__title {
   font-family: var(--display);
 }
 
@@ -583,3 +607,45 @@ h2, .app__brand, .post__title, .topic__title, .stat b, .avatar, .greeting__title
 /* 14 · Compartir como imagen */
 .share-preview { display: grid; place-items: center; min-height: 160px; padding: var(--gap-2); background: var(--card2); border-radius: var(--r-md); }
 .share-preview img { display: block; max-width: 100%; max-height: 52vh; width: auto; height: auto; border-radius: 8px; }
+/* 15 · Comunidad y Tertulia (Etapa 2) ------------------------------------ */
+/* Filtros: panel plegable, chips de selección y filtros activos (compartidos). */
+.fpanel { display: flex; flex-direction: column; gap: var(--gap-3); }
+.fgroup { display: flex; flex-direction: column; gap: var(--gap-1); }
+.fgroup__chips { flex-wrap: wrap; }
+.active { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-1); }
+.chip--x { background: transparent; box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
+.btn--liked { color: var(--accent); font-weight: 600; }
+.btn--primary-inline { border-color: var(--accent); color: var(--accent); }
+
+/* Comunidad: la tarjeta prioriza al autor y al escrito. */
+.post__author { font-size: var(--fs-md); }
+.post__author b { font-weight: 600; }
+.post--feed .post__title { margin-top: 2px; }
+.post__text--clamp { display: -webkit-box; -webkit-line-clamp: 5; line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.post__class { margin-top: var(--gap-1); color: var(--soft); font-size: var(--fs-xs); }
+.post__foot--feed { gap: var(--gap-2); }
+
+/* Selector múltiple compacto del formulario (casillas con aspecto de chip). */
+.pickset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.pickset__chips { flex-wrap: wrap; }
+.pick { position: relative; display: inline-block; }
+.pick input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pick span { display: block; background: var(--card2); font-size: var(--fs-sm); padding: 7px 11px; border-radius: var(--r-pill); white-space: nowrap; }
+.pick input:checked + span { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.pick input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Tertulia: conversaciones con forma de globo, borde de acento y título en sans,
+   para distinguirlas de las lecturas (serif, sin borde) de Comunidad. */
+.conv { display: flex; flex-direction: column; padding: 0; border-left: 3px solid var(--line); border-radius: 4px var(--r-lg) var(--r-lg) var(--r-lg); overflow: hidden; }
+.conv--hot { border-left-color: var(--accent); }
+.conv--detail { padding: var(--gap-3); gap: var(--gap-2); }
+.conv__main { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap-1); width: 100%; padding: 12px var(--gap-3) var(--gap-2); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.conv__top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-1); }
+.conv__type { color: var(--accent); font-size: var(--fs-xs); font-weight: 600; }
+.conv__title { display: block; margin: 0; font-family: var(--sans); font-size: var(--fs-lg); font-weight: 600; line-height: 1.3; }
+.conv__prompt { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 0; color: var(--soft); line-height: 1.45; }
+.conv__prompt--full { display: block; overflow: visible; }
+.conv__meta, .conv__tags, .conv__stats { margin: 0; color: var(--soft); font-size: var(--fs-xs); }
+.conv__stats b { color: var(--ink); font-weight: 600; }
+.conv__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-2); padding: 0 var(--gap-3); border-top: 1px solid var(--line); }
+.conv__foot .conv__stats { padding: var(--gap-2) 0; }
