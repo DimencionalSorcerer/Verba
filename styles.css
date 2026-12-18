@@ -11,14 +11,14 @@
 
 /* 1 · Tokens ------------------------------------------------------------- */
 :root {
-  --bg: #070b10;
-  --card: #101922;
-  --card2: #17232f;
-  --ink: #e9eef0;
-  --soft: #8fa1ab;
-  --accent: #8fc4b8;
-  --line: #243543;
-  --on-accent: #0a1713;
+    --bg: #0c0a14;
+  --card: #161224;
+  --card2: #1f1a33;
+  --ink: #ece9f5;
+  --soft: #a79fc0;
+  --accent: #b9a7f0;
+  --line: #2f2849;
+  --on-accent: #150f2a;
   --danger: #e3a3a3;
 
   --serif: Literata, Georgia, "Times New Roman", serif;

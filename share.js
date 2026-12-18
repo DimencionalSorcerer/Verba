@@ -13,7 +13,7 @@
   var FORMATS = [["square", "Cuadrada"], ["story", "Historia"]];
   var SIZES = { square: [1080, 1080], story: [1080, 1920] };
   var SHARE_COLORS = {
-    dark:   { name: "Nocturno",     bg: "#070b10", ink: "#e9eef0", soft: "#8fa1ab", accent: "#8fc4b8" },
+    dark:   { name: "Nocturno",     bg: "#0c0a14", ink: "#ece9f5", soft: "#a79fc0", accent: "#b9a7f0" },
     oled:   { name: "OLED",         bg: "#000000", ink: "#eef2f5", soft: "#96a8b3", accent: "#8fc4b8" },
     sepia:  { name: "Papel cálido", bg: "#e9e1d2", ink: "#241f1a", soft: "#665c52", accent: "#2e6f65" },
     amber:  { name: "Ámbar",        bg: "#0d0905", ink: "#f1e6d3", soft: "#b09c82", accent: "#e0a94e" },

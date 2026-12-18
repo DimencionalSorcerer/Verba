@@ -23,7 +23,7 @@
 
   var LOCATIONS = ["", "República Dominicana", "Argentina", "Bolivia", "Chile", "Colombia", "Costa Rica", "Cuba", "Ecuador", "El Salvador", "España", "Estados Unidos", "Guatemala", "Honduras", "México", "Nicaragua", "Panamá", "Paraguay", "Perú", "Puerto Rico", "Uruguay", "Venezuela", "Otro país"];
   var THEMES = [
-    ["dark", "Nocturno", ["#070b10", "#101922", "#8fc4b8"]],
+    ["dark", "Nocturno", ["#0c0a14", "#161224", "#b9a7f0"]],
     ["oled", "OLED", ["#000000", "#080c10", "#8fc4b8"]],
     ["sepia", "Papel cálido", ["#e9e1d2", "#f5efe4", "#2e6f65"]],
     ["amber", "Ámbar", ["#0d0905", "#1a130c", "#e0a94e"]],
