@@ -89,7 +89,8 @@
       (o.draftSlot ? ' data-draft-slot="' + esc(o.draftSlot) + '"' : "") +
       (o.draftKey != null ? ' data-draft-key="' + esc(o.draftKey) + '"' : "") +
       (doc ? ' data-doc="' + esc(JSON.stringify(doc)) + '"' : "") + ">" +
-      '<textarea class="vedit__fallback" id="' + esc(id) + '" name="' + esc(o.name || "text") + '" maxlength="' + (o.max | 0) + '"' +
+      '<textarea class="vedit__fallback" id="' + esc(id) + '" name="' + esc(o.name || "text") + '"' +
+      (o.max > 0 ? ' maxlength="' + (o.max | 0) + '"' : "") +
       ' placeholder="' + esc(o.placeholder || "") + '"' + (o.required ? " required" : "") + ">" + esc(text) + "</textarea></div>";
   }
 

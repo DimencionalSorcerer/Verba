@@ -35,7 +35,7 @@
   var LEGACY_KEYS = { mine: "mine", favorites: "fav2" };   // versión 1 de Verba
 
   var LIMITS = {
-    text: 2000, title: 120, name: 80, source: 120,
+    text: 0, title: 120, name: 80, source: 120,
     tag: 24, tags: 8, pick: 3, comment: 1000, topicTitle: 140, topicPrompt: 500, id: 80,
     bio: 160, handle: 20, draftSlots: 30
   };
@@ -74,7 +74,11 @@
   /* ---------- Validación ---------- */
 
   function has(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
-  function str(v, max) { return typeof v === "string" ? v.trim().slice(0, max) : ""; }
+  function str(v, max) {
+  if (typeof v !== "string") return "";
+  var value = v.trim();
+  return max > 0 ? value.slice(0, max) : value;
+}
   function isoOr(v, fallback) {
     return typeof v === "string" && !isNaN(Date.parse(v)) ? v : (fallback || new Date().toISOString());
   }
