@@ -9,7 +9,14 @@
    - Si localStorage falla (lleno, bloqueado), la app sigue funcionando en
      memoria y se avisa con el callback de onError().
    - Para migrar a un backend, basta reimplementar estas mismas funciones.
-   Requiere data.js cargado antes.
+   Requiere data.js, richtext.js y policy.js cargados antes.
+
+   Editor (v3 del esquema): los escritos, comentarios y temas pueden llevar un
+   documento enriquecido (doc / promptDoc) ADEMÁS del texto plano. El texto
+   plano (text / prompt) sigue siendo la fuente que leen Hoy, buscar, copiar y
+   compartir imagen: cuando hay documento, se recalcula siempre desde él.
+   Guardar un cambio de contenido es atómico: el valor anterior no se reemplaza
+   hasta confirmar que el nuevo quedó escrito (ver commit()).
    ========================================================================== */
 (function (root) {
   "use strict";
@@ -22,21 +29,24 @@
     topics: "verba.v2.topics",
     saved: "verba.v2.saved",
     liked: "verba.v2.liked",
-    meta: "verba.v2.meta"
+    meta: "verba.v2.meta",
+    drafts: "verba.v2.drafts"          // v3: borradores del editor (no forma parte del respaldo)
   };
   var LEGACY_KEYS = { mine: "mine", favorites: "fav2" };   // versión 1 de Verba
 
   var LIMITS = {
     text: 2000, title: 120, name: 80, source: 120,
     tag: 24, tags: 8, pick: 3, comment: 1000, topicTitle: 140, topicPrompt: 500, id: 80,
-    bio: 160, handle: 20
+    bio: 160, handle: 20, draftSlots: 30
   };
 
   var D = null;                       // Verba.data (se asigna en init)
+  var RT = null, P = null;            // Verba.richtext y Verba.policy
   var LOCAL = "u-local";
   var reserved = new Set();           // ids de catálogo/mock: un respaldo no puede pisarlos
   var errorHandler = function () {};
-  var state = { entries: [], comments: [], topics: [], saved: [], liked: [], meta: {} };
+  var state = { entries: [], comments: [], topics: [], saved: [], liked: [], meta: {}, drafts: {} };
+  var lastErr = null;                 // último error de edición ({code, message})
 
   /* ---------- localStorage seguro ---------- */
 
@@ -69,6 +79,10 @@
     return typeof v === "string" && !isNaN(Date.parse(v)) ? v : (fallback || new Date().toISOString());
   }
 
+  function isoOrEmpty(v) {
+    return typeof v === "string" && !isNaN(Date.parse(v)) ? v : "";
+  }
+
   function cleanTags(v) {
     var list = Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : [];
     var out = [];
@@ -96,7 +110,9 @@
 
   function sanitizeEntry(r) {
     if (!r || typeof r !== "object" || r.isMock === true) return null;
-    var id = str(r.id, LIMITS.id), text = str(r.text, LIMITS.text);
+    var id = str(r.id, LIMITS.id);
+    var rich = r.doc ? RT.sanitize(r.doc, "escritos", LIMITS.text) : null;
+    var text = rich ? rich.text : str(r.text, LIMITS.text);     // con documento, el texto plano se deriva de él
     if (!id || reserved.has(id) || !text || !has(D.KINDS, r.kind)) return null;
 
     var visibility = r.visibility === "public" ? "public" : "private";
@@ -121,13 +137,19 @@
       type: validKey(D.WRITING_TYPES, r.type) ? r.type : "",      // v2: vacío = se deriva de kind
       genres: cleanKeys(r.genres, D.GENRES, LIMITS.pick),
       themes: cleanKeys(r.themes, D.LIT_THEMES, LIMITS.pick),
-      likeCount: count(r.likeCount)
+      likeCount: count(r.likeCount),
+      doc: rich ? rich.doc : null,                               // v3: contenido enriquecido (null = solo texto)
+      publishedAt: isoOrEmpty(r.publishedAt),                    // v3: primera publicación; se fija una vez
+      editedAt: isoOrEmpty(r.editedAt),
+      legacy: r.legacy === true                                   // v3: publicado antes del editor (plazo de transición)
     };
   }
 
   function sanitizeComment(r) {
     if (!r || typeof r !== "object" || r.isMock === true) return null;
-    var id = str(r.id, LIMITS.id), targetId = str(r.targetId, LIMITS.id), text = str(r.text, LIMITS.comment);
+    var id = str(r.id, LIMITS.id), targetId = str(r.targetId, LIMITS.id);
+    var rich = r.doc ? RT.sanitize(r.doc, "tertulia", LIMITS.comment) : null;
+    var text = rich ? rich.text : str(r.text, LIMITS.comment);
     if (!id || reserved.has(id) || !targetId || !text) return null;
     if (r.targetType !== "entry" && r.targetType !== "topic") return null;
     return {
@@ -138,6 +160,8 @@
       authorName: str(r.authorName, LIMITS.name) || "Tú",
       publishedBy: str(r.publishedBy, LIMITS.id) || LOCAL,
       text: text,
+      doc: rich ? rich.doc : null,
+      editedAt: isoOrEmpty(r.editedAt),
       createdAt: isoOr(r.createdAt)
     };
   }
@@ -146,10 +170,13 @@
     if (!r || typeof r !== "object" || r.isMock === true) return null;
     var id = str(r.id, LIMITS.id), title = str(r.title, LIMITS.topicTitle);
     if (!id || reserved.has(id) || !title) return null;
+    var rich = r.promptDoc ? RT.sanitize(r.promptDoc, "tertulia", LIMITS.topicPrompt) : null;
     return {
       id: id,
       title: title,
-      prompt: str(r.prompt, LIMITS.topicPrompt),
+      prompt: rich ? rich.text : str(r.prompt, LIMITS.topicPrompt),
+      promptDoc: rich ? rich.doc : null,
+      editedAt: isoOrEmpty(r.editedAt),
       authorName: str(r.authorName, LIMITS.name) || "Tú",
       publishedBy: str(r.publishedBy, LIMITS.id) || LOCAL,
       createdAt: isoOr(r.createdAt),
@@ -229,16 +256,116 @@
   }
 
   /* Reglas de merge (importación): el respaldo gana si el id ya existe. */
-  function mergeList(targetList, incoming, fn) {
+  function mergeList(targetList, incoming, fn, hooks) {
     var count = 0;
+    hooks = hooks || {};
     cleanList(incoming, fn).forEach(function (item) {
       if (reserved.has(item.id)) return;
       item.publishedBy = LOCAL;                  // un respaldo solo trae lo que es de esta persona
       var i = indexOfId(targetList, item.id);
-      if (i > -1) targetList[i] = item; else targetList.push(item);
+      if (i > -1) {
+        // Una importación no puede reescribir contenido cuyo plazo de edición ya venció.
+        if (hooks.canReplace && !hooks.canReplace(targetList[i], item)) { if (hooks.onSkip) hooks.onSkip(); return; }
+        if (hooks.keepMeta) hooks.keepMeta(targetList[i], item);
+        targetList[i] = item;
+      } else {
+        if (hooks.adopt) hooks.adopt(item);
+        targetList.push(item);
+      }
       count++;
     });
     return count;
+  }
+
+  /* ---------- Escritura confirmada (editor) ---------- */
+
+  function isQuota(err) {
+    return err && (err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED" || err.code === 22 || err.code === 1014);
+  }
+
+  function fail(code, message) { lastErr = { code: code, message: message }; return null; }
+
+  /* Escribe la lista nueva y la verifica leyéndola de vuelta. El estado en memoria
+     solo cambia si la escritura quedó confirmada; si no, se restaura el valor
+     anterior y el contenido previo queda intacto. */
+  function commit(name, next) {
+    var key = KEYS[name], raw = JSON.stringify(next), prev = null, readPrev = false;
+    try {
+      prev = root.localStorage.getItem(key);
+      readPrev = true;
+      root.localStorage.setItem(key, raw);
+      if (root.localStorage.getItem(key) !== raw) throw new Error("verify");
+      state[name] = next;
+      return true;
+    } catch (e) {
+      if (readPrev) {
+        try { if (prev == null) root.localStorage.removeItem(key); else root.localStorage.setItem(key, prev); } catch (e2) { /* mejor esfuerzo */ }
+      }
+      lastErr = { code: "storage", message: isQuota(e) ? "No hay espacio suficiente en este dispositivo para guardar." : "No se pudo guardar en este dispositivo." };
+      return false;
+    }
+  }
+
+  /* Firma del contenido editable: sirve para saber si de verdad cambió. */
+  function docSig(x, docKey) { return JSON.stringify(x[docKey] || RT.textToDoc(x.text != null ? x.text : x.prompt)); }
+  function contentSig(kind, x) {
+    if (kind === "entry") return (x.title || "") + "|" + docSig(x, "doc");
+    if (kind === "topic") return (x.title || "") + "|" + (x.prompt || "") + "|" + JSON.stringify(x.promptDoc || null);
+    return docSig(x, "doc");
+  }
+
+  /* ---------- Migración del editor (v3): fija el plazo de los escritos antiguos ---------- */
+
+  function rawGet(key) { try { return root.localStorage.getItem(key); } catch (e) { return null; } }
+  function rawSet(key, v) { if (v == null) root.localStorage.removeItem(key); else root.localStorage.setItem(key, v); }
+
+  /* Los escritos públicos anteriores al editor reciben publishedAt = createdAt y la marca
+     legacy, y se fija UNA sola vez meta.editMigration.until (ahora + 7 días). Es aditivo:
+     no cambia ningún otro campo. Si algo falla, se restauran los valores originales. */
+  function migrateEditing() {
+    var m = state.meta;
+    var hasMeta = !!(m.editMigration && typeof m.editMigration.until === "string" && !isNaN(Date.parse(m.editMigration.until)));
+    var changed = false;
+    var list = state.entries.map(function (e) {
+      var c = Object.assign({}, e);
+      if (c.visibility === "public" && !c.publishedAt) {
+        c.publishedAt = c.createdAt;
+        if (!hasMeta) c.legacy = true;
+        changed = true;
+      }
+      return c;
+    });
+    if (hasMeta && !changed) return;
+
+    var nextMeta = Object.assign({}, m);
+    if (!hasMeta) {
+      var now = Date.now();
+      nextMeta.editMigration = { v: 1, at: new Date(now).toISOString(), until: new Date(now + P.LEGACY_GRACE).toISOString() };
+    }
+    var prevE = rawGet(KEYS.entries), prevM = rawGet(KEYS.meta), wroteE = false;
+    try {
+      if (changed) { root.localStorage.setItem(KEYS.entries, JSON.stringify(list)); wroteE = true; }
+      root.localStorage.setItem(KEYS.meta, JSON.stringify(nextMeta));
+    } catch (err) {
+      try { if (wroteE) rawSet(KEYS.entries, prevE); rawSet(KEYS.meta, prevM); } catch (e2) { /* mejor esfuerzo */ }
+      return;                                    // datos originales intactos; se reintenta en el próximo inicio
+    }
+    state.entries = list;
+    state.meta = nextMeta;
+  }
+
+  /* ---------- Borradores del editor ---------- */
+
+  function cleanDrafts(v) {
+    var out = {};
+    if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+    Object.keys(v).slice(0, LIMITS.draftSlots * 2).forEach(function (slot) {
+      var d = v[slot];
+      if (!/^[a-z]+:[A-Za-z0-9_\-:.]{1,90}$/.test(slot) || !d || typeof d !== "object") return;
+      var rich = d.doc ? RT.sanitize(d.doc, "escritos", LIMITS.text) : null;
+      out[slot] = { doc: rich ? rich.doc : null, text: rich ? rich.text : str(d.text, LIMITS.text), title: str(d.title, LIMITS.title), savedAt: isoOr(d.savedAt) };
+    });
+    return out;
   }
 
   /* ---------- Migración desde la versión 1 ("mine" y "fav2") ---------- */
@@ -288,6 +415,8 @@
     /** Carga lo guardado y migra la versión 1 si hace falta. Llamar una vez al inicio. */
     init: function (data) {
       D = data;
+      RT = root.Verba.richtext;
+      P = root.Verba.policy;
       LOCAL = D.LOCAL_USER_ID;
       [D.CATALOG, D.MOCK.entries, D.MOCK.topics, D.MOCK.comments].forEach(function (list) {
         list.forEach(function (x) { reserved.add(x.id); });
@@ -299,7 +428,9 @@
       state.liked = sanitizeIds(read(KEYS.liked, []));
       var meta = read(KEYS.meta, {});
       state.meta = meta && typeof meta === "object" && !Array.isArray(meta) ? meta : {};
+      state.drafts = cleanDrafts(read(KEYS.drafts, {}));
       migrateLegacy();
+      migrateEditing();
     },
 
     /** Registra una función que se llama cuando no se puede escribir en el dispositivo. */
@@ -372,8 +503,8 @@
     /** Borra escritos, comentarios, temas y guardados. Con {profile:true} también perfil y preferencias.
         Mantiene meta.migrated para que las claves antiguas ("mine", "fav2") no se reimporten. */
     resetLocal: function (opts) {
-      state.entries = []; state.comments = []; state.topics = []; state.saved = []; state.liked = [];
-      ["entries", "comments", "topics", "saved", "liked"].forEach(function (n) { persist(n); });
+      state.entries = []; state.comments = []; state.topics = []; state.saved = []; state.liked = []; state.drafts = {};
+      ["entries", "comments", "topics", "saved", "liked", "drafts"].forEach(function (n) { persist(n); });
       if (opts && opts.profile) state.meta = {};
       state.meta.migrated = true;
       persist("meta");
@@ -395,25 +526,40 @@
     entries: function () { return state.entries.slice(); },
     hasEntry: function (id) { return indexOfId(state.entries, id) > -1; },
     addEntry: function (fields) {
+      lastErr = null;
+      var now = new Date().toISOString();
       var entry = sanitizeEntry(Object.assign({}, fields, {
-        id: newId("e"), publishedBy: LOCAL, createdAt: new Date().toISOString(), savedCount: 0, likeCount: 0
+        id: newId("e"), publishedBy: LOCAL, createdAt: now, savedCount: 0, likeCount: 0,
+        publishedAt: "", editedAt: "", legacy: false
       }));
-      if (!entry) return null;
-      state.entries.push(entry);
-      persist("entries");
-      return entry;
+      if (!entry) return fail("invalid", "El texto no es válido o está vacío.");
+      if (entry.visibility === "public") entry.publishedAt = now;         // primera publicación
+      return commit("entries", state.entries.concat([entry])) ? entry : null;
     },
+    /** Edita un escrito propio. Aplica la política de ventanas (policy.js) en la capa de datos.
+        Devuelve el escrito o null; el motivo queda en lastError(). */
     updateEntry: function (id, fields) {
+      lastErr = null;
       var i = indexOfId(state.entries, id);
-      if (i < 0) return null;
+      if (i < 0) return fail("notfound", "No se encontró el escrito.");
       var old = state.entries[i];
-      var entry = sanitizeEntry(Object.assign({}, old, fields, {
-        id: old.id, publishedBy: old.publishedBy, createdAt: old.createdAt, savedCount: old.savedCount, likeCount: old.likeCount
-      }));
-      if (!entry) return null;
-      state.entries[i] = entry;
-      persist("entries");
-      return entry;
+      if (old.publishedBy !== LOCAL) return fail("forbidden", "Solo la persona que lo escribió puede editarlo.");
+      if (P.status("entry", old, state.meta).state === "locked") {
+        return fail("locked", "El plazo de edición de este escrito terminó. Ahora es de solo lectura.");
+      }
+      var now = new Date().toISOString();
+      var merged = Object.assign({}, old, fields, {
+        id: old.id, publishedBy: old.publishedBy, createdAt: old.createdAt, savedCount: old.savedCount,
+        likeCount: old.likeCount, legacy: old.legacy, editedAt: old.editedAt
+      });
+      if (fields && has(fields, "text") && !has(fields, "doc")) merged.doc = null;
+      merged.publishedAt = old.publishedAt || (merged.visibility === "public" ? now : "");   // se fija una vez; nunca se reinicia
+      var entry = sanitizeEntry(merged);
+      if (!entry) return fail("invalid", "El texto no es válido o está vacío.");
+      if (contentSig("entry", old) !== contentSig("entry", entry)) entry.editedAt = now;
+      var next = state.entries.slice();
+      next[i] = entry;
+      return commit("entries", next) ? entry : null;
     },
     deleteEntry: function (id) {
       var i = indexOfId(state.entries, id);
@@ -423,19 +569,37 @@
       state.saved = state.saved.filter(function (s) { return s !== id; });
       state.liked = state.liked.filter(function (s) { return s !== id; });
       persist("entries"); persist("comments"); persist("saved"); persist("liked");
+      api.clearDraft("entry:" + id);
       return true;
     },
 
     /* Comentarios (de escritos y de temas de tertulia; un nivel de respuestas) */
     comments: function () { return state.comments.slice(); },
     addComment: function (fields) {
+      lastErr = null;
       var c = sanitizeComment(Object.assign({}, fields, {
-        id: newId("c"), publishedBy: LOCAL, createdAt: new Date().toISOString()
+        id: newId("c"), publishedBy: LOCAL, createdAt: new Date().toISOString(), editedAt: ""
       }));
-      if (!c) return null;
-      state.comments.push(c);
-      persist("comments");
-      return c;
+      if (!c) return fail("invalid", "El comentario no es válido o está vacío.");
+      return commit("comments", state.comments.concat([c])) ? c : null;
+    },
+    /** Edita el texto de un comentario propio dentro de su plazo (policy.js). */
+    updateComment: function (id, fields) {
+      lastErr = null;
+      var i = indexOfId(state.comments, id);
+      if (i < 0) return fail("notfound", "No se encontró el comentario.");
+      var old = state.comments[i];
+      if (old.publishedBy !== LOCAL) return fail("forbidden", "Solo la persona que lo escribió puede editarlo.");
+      if (P.status("comment", old, state.meta).state === "locked") return fail("locked", "El plazo de edición de este comentario terminó.");
+      var c = sanitizeComment(Object.assign({}, old, { text: fields && fields.text, doc: fields && fields.doc ? fields.doc : null }, {
+        id: old.id, targetType: old.targetType, targetId: old.targetId, parentId: old.parentId,
+        authorName: old.authorName, publishedBy: old.publishedBy, createdAt: old.createdAt
+      }));
+      if (!c) return fail("invalid", "El comentario no es válido o está vacío.");
+      c.editedAt = contentSig("comment", old) !== contentSig("comment", c) ? new Date().toISOString() : old.editedAt;
+      var next = state.comments.slice();
+      next[i] = c;
+      return commit("comments", next) ? c : null;
     },
     deleteComment: function (id) {
       var before = state.comments.length;
@@ -448,13 +612,33 @@
     /* Temas de tertulia */
     topics: function () { return state.topics.slice(); },
     addTopic: function (fields) {
+      lastErr = null;
       var t = sanitizeTopic(Object.assign({}, fields, {
-        id: newId("t"), publishedBy: LOCAL, createdAt: new Date().toISOString(), status: "open"
+        id: newId("t"), publishedBy: LOCAL, createdAt: new Date().toISOString(), status: "open", editedAt: ""
       }));
-      if (!t) return null;
-      state.topics.push(t);
-      persist("topics");
-      return t;
+      if (!t) return fail("invalid", "El tema no es válido.");
+      return commit("topics", state.topics.concat([t])) ? t : null;
+    },
+    /** Edita título y descripción de un tema propio dentro de su plazo (policy.js). */
+    updateTopic: function (id, fields) {
+      lastErr = null;
+      var i = indexOfId(state.topics, id);
+      if (i < 0) return fail("notfound", "No se encontró el tema.");
+      var old = state.topics[i];
+      if (old.publishedBy !== LOCAL) return fail("forbidden", "Solo la persona que lo abrió puede editarlo.");
+      if (P.status("topic", old, state.meta).state === "locked") return fail("locked", "El plazo de edición de este tema terminó.");
+      var t = sanitizeTopic(Object.assign({}, old, {
+        title: fields && fields.title, prompt: fields && fields.prompt, promptDoc: fields && fields.promptDoc ? fields.promptDoc : null
+      }, {
+        id: old.id, authorName: old.authorName, publishedBy: old.publishedBy, createdAt: old.createdAt,
+        visibility: old.visibility, status: old.status, entryIds: old.entryIds, type: old.type, theme: old.theme,
+        tags: old.tags, resolved: old.resolved
+      }));
+      if (!t) return fail("invalid", "El tema necesita un título.");
+      t.editedAt = contentSig("topic", old) !== contentSig("topic", t) ? new Date().toISOString() : old.editedAt;
+      var next = state.topics.slice();
+      next[i] = t;
+      return commit("topics", next) ? t : null;
     },
     /** Solo el autor (temas creados en este dispositivo) marca o desmarca "resuelta". */
     setTopicResolved: function (id, resolved) {
@@ -483,6 +667,48 @@
       if (i > -1) state.liked.splice(i, 1); else state.liked.push(id);
       persist("liked");
       return i < 0;
+    },
+
+    /* Política de edición (ver policy.js): estado de un elemento propio. */
+    lastError: function () { return lastErr; },
+    statusOf: function (kind, item) { return P.status(kind, item, state.meta); },
+    editStatus: function (kind, id) {
+      var list = kind === "entry" ? state.entries : kind === "topic" ? state.topics : state.comments;
+      var i = indexOfId(list, id);
+      return i < 0 ? null : P.status(kind, list[i], state.meta);
+    },
+
+    /* Borradores del editor (clave verba.v2.drafts). Devuelven false si no se pudo escribir;
+       nunca avisan por errorHandler porque se guardan con frecuencia. */
+    draft: function (slot) {
+      var d = state.drafts[slot];
+      return d ? { doc: d.doc, text: d.text, title: d.title, savedAt: d.savedAt } : null;
+    },
+    setDraft: function (slot, d) {
+      var one = cleanDrafts((function () { var o = {}; o[slot] = Object.assign({}, d, { savedAt: new Date().toISOString() }); return o; })());
+      if (!one[slot]) return false;
+      var next = Object.assign({}, state.drafts);
+      next[slot] = one[slot];
+      var slots = Object.keys(next);
+      if (slots.length > LIMITS.draftSlots) {
+        slots.sort(function (a, b) { return next[a].savedAt < next[b].savedAt ? -1 : 1; });
+        slots.slice(0, slots.length - LIMITS.draftSlots).forEach(function (k) { if (k !== slot) delete next[k]; });
+      }
+      try {
+        root.localStorage.setItem(KEYS.drafts, JSON.stringify(next));
+        state.drafts = next;
+        return true;
+      } catch (e) {
+        return false;
+      }
+    },
+    clearDraft: function (slot) {
+      if (!state.drafts[slot]) return true;
+      var next = Object.assign({}, state.drafts);
+      delete next[slot];
+      try { root.localStorage.setItem(KEYS.drafts, JSON.stringify(next)); } catch (e) { return false; }
+      state.drafts = next;
+      return true;
     },
 
     /* Respaldo .json */
@@ -519,12 +745,29 @@
 
       var next = JSON.parse(JSON.stringify(state));
       var result = {
-        entries: mergeList(next.entries, data.entries, sanitizeEntry),
-        comments: mergeList(next.comments, data.comments, sanitizeComment),
-        topics: mergeList(next.topics, data.topics, sanitizeTopic),
-        saved: 0,
-        theme: null
+        entries: 0, comments: 0, topics: 0, saved: 0, theme: null, locked: 0
       };
+      function hooksFor(kind, adopt, keepMeta) {
+        return {
+          canReplace: function (old, item) {
+            return P.status(kind, old, next.meta).state !== "locked" || contentSig(kind, old) === contentSig(kind, item);
+          },
+          onSkip: function () { result.locked++; },
+          adopt: adopt,
+          keepMeta: keepMeta
+        };
+      }
+      result.entries = mergeList(next.entries, data.entries, sanitizeEntry, hooksFor("entry",
+        function (item) {                         // un escrito nuevo no trae plazos especiales de otro dispositivo
+          item.legacy = false;
+          if (item.visibility === "public" && !item.publishedAt) item.publishedAt = item.createdAt;
+        },
+        function (old, item) {                    // los metadatos de publicación del existente no se tocan
+          item.createdAt = old.createdAt; item.publishedAt = old.publishedAt; item.legacy = old.legacy;
+          if (item.visibility === "public" && !item.publishedAt) item.publishedAt = old.createdAt;
+        }));
+      result.comments = mergeList(next.comments, data.comments, sanitizeComment, hooksFor("comment", null, function (old, item) { item.createdAt = old.createdAt; }));
+      result.topics = mergeList(next.topics, data.topics, sanitizeTopic, hooksFor("topic", null, function (old, item) { item.createdAt = old.createdAt; }));
       sanitizeIds(data.saved).forEach(function (id) {
         if (next.saved.indexOf(id) === -1) { next.saved.push(id); result.saved++; }
       });
@@ -569,8 +812,7 @@
           } catch (rollbackErr) { /* mejor esfuerzo al revertir */ }
         });
         errorHandler(err);
-        var isQuota = err && (err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED" || err.code === 22 || err.code === 1014);
-        throw new Error(isQuota
+        throw new Error(isQuota(err)
           ? "No se pudo importar: no hay espacio suficiente en este dispositivo."
           : "No se pudo guardar el respaldo en el almacenamiento local.");
       }

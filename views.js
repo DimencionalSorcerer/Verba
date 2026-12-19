@@ -1,14 +1,15 @@
 /* ==========================================================================
    Verba · views.js
    Lógica de lectura diaria, clasificación, plantillas HTML y renderizado de las
-   5 vistas + formularios. Depende de data.js y storage.js; inicializado por
-   app.js vía Verba.views.init().
+   5 vistas + formularios. Depende de data.js, storage.js, richtext.js, policy.js
+   y editor.js; inicializado por app.js vía Verba.views.init().
    ========================================================================== */
 (function (root) {
   "use strict";
 
   var V = (root.Verba = root.Verba || {});
   var C = null;
+  var RT = V.richtext, P = V.policy, E = V.editor;
 
   /* En false, la app arranca solo con el catálogo y lo que crea la persona. */
   var USE_MOCK = true;
@@ -178,6 +179,55 @@
 
   /* ---------- Plantillas reutilizables ---------- */
 
+  /* Cuerpo de un texto: enriquecido si hay documento válido; si no, el texto plano de siempre. */
+  function bodyHtml(cls, text, doc, profile, attrs) {
+    var h = doc ? RT.render(doc, profile) : "";
+    return h ? '<div class="' + cls + ' rt"' + (attrs || "") + ">" + h + "</div>"
+             : '<p class="' + cls + '"' + (attrs || "") + ">" + C.esc(text) + "</p>";
+  }
+
+  /* ---------- Estado de edición (policy.js) ---------- */
+
+  function editableNow(kind, item) { return C.ST.statusOf(kind, item).state !== "locked"; }
+
+  function clockLabel(ms) {
+    return new Date(ms).toLocaleTimeString("es-DO", { hour: "numeric", minute: "2-digit" });
+  }
+
+  /* Texto del estado de edición de un elemento propio. verbose = frase completa para el formulario. */
+  function editText(kind, id, verbose) {
+    var st = C.ST.editStatus(kind, id);
+    if (!st) return { state: "locked", text: "" };
+    if (st.state === "draft") {
+      return { state: "draft", text: verbose ? "Borrador privado: sin límite de tiempo. Al publicarlo tendrás " + P.formatRemaining(P.WINDOWS.entry) + " para editarlo." : "" };
+    }
+    if (st.state === "locked") {
+      return { state: "locked", text: verbose ? "El plazo de edición terminó: ahora es de solo lectura. Si necesitas el texto, cópialo antes de salir." : "Solo lectura" };
+    }
+    if (!verbose) return { state: "open", text: P.label(st) };
+    if (st.until == null) return { state: "open", text: "Editable." };
+    var when = st.legacy
+      ? "Es anterior al editor: puedes editarlo hasta el " + new Date(st.until).toLocaleDateString("es-DO", { day: "numeric", month: "long" }) + " (quedan " + P.formatRemaining(st.remaining) + "). Después será de solo lectura."
+      : "Puedes editarlo hasta las " + clockLabel(st.until) + " (quedan " + P.formatRemaining(st.remaining) + "). Después será de solo lectura.";
+    return { state: "open", text: when };
+  }
+
+  function statLine(kind, id, verbose, cls) {
+    var t = editText(kind, id, verbose);
+    if (!t.text) return "";
+    return '<p class="' + (cls || "edit-status") + '" data-editstat data-kind="' + kind + '" data-id="' + C.esc(id) + '" data-state="' + t.state + '"' + (verbose ? ' data-verbose="1"' : "") + ">" + C.esc(t.text) + "</p>";
+  }
+
+  /* Insignias de plazo y "editado" para contenido propio ya publicado. */
+  function editBadges(kind, item, own) {
+    if (!own) return "";
+    var st = C.ST.statusOf(kind, item);
+    if (st.state === "draft") return "";
+    var t = editText(kind, item.id, false);
+    return '<span class="badge badge--quiet" data-editstat data-kind="' + kind + '" data-id="' + C.esc(item.id) + '" data-state="' + t.state + '">' + C.esc(t.text) + "</span>" +
+      (item.editedAt ? '<span class="badge badge--quiet" title="' + C.esc("Editado " + fmtDate(item.editedAt)) + '">Editado</span>' : "");
+  }
+
   function actBtn(act, id, label, extra) {
     return '<button class="btn btn--text' + (extra || "") + '" data-act="' + act + '" data-id="' + C.esc(id) + '">' + label + "</button>";
   }
@@ -201,6 +251,8 @@
     var saved = ST.isSaved(e.id);
     var n = counts ? (counts["entry:" + e.id] || 0) : commentsFor("entry", e.id).length;
     var count = savesOf(e);
+    var own = ST.hasEntry(e.id);
+    var canEdit = own && editableNow("entry", e);
     var cls = (e.genres || []).map(function (g) { return labelOf(D.GENRES, g); }).concat((e.themes || []).map(function (t) { return labelOf(D.LIT_THEMES, t); }));
     var clsHtml = cls.length ? '<p class="post__class">' + esc(cls.join(" · ")) + "</p>" : "";
     var tagsHtml = (e.tags || []).length ? '<div class="post__tags tags">' + e.tags.map(function (t) { return '<span class="tag">#' + esc(t) + "</span>"; }).join("") + "</div>" : "";
@@ -211,18 +263,17 @@
 
     if (opts.feed) {
       var more = e.text.length > 260 || e.text.split("\n").length > 5;
-      var own = ST.hasEntry(e.id);
       return '<article class="post post--feed surface">' +
         '<div class="post__head"><span class="post__author"><b>' + esc(e.authorName) + '</b><span class="muted"> · ' + esc(fmtDate(e.createdAt)) + "</span></span>" +
-          "<span>" + (e.dailyStatus === "featured" ? '<span class="badge">Destacado</span> ' : "") + typeBadge + "</span></div>" +
+          "<span>" + (e.dailyStatus === "featured" ? '<span class="badge">Destacado</span> ' : "") + editBadges("entry", e, own) + typeBadge + "</span></div>" +
         title +
-        '<p class="post__text post__text--clamp">' + esc(e.text) + "</p>" +
+        bodyHtml("post__text post__text--clamp", e.text, e.doc, "escritos") +
         (more ? actBtn("comments", e.id, "Leer completo") : "") +
         metaHtml +
         '<div class="post__foot post__foot--feed">' + likeBtn(e) +
           actBtn("comments", e.id, withCount("Comentarios", n)) +
           actBtn("save", e.id, withCount(saved ? "Guardado" : "Guardar", count)) +
-          (own ? actBtn("edit", e.id, "Editar") + actBtn("del", e.id, "Eliminar", " btn--danger") : "") +
+          (own ? (canEdit ? actBtn("edit", e.id, "Editar") : "") + actBtn("del", e.id, "Eliminar", " btn--danger") : "") +
         "</div></article>";
     }
 
@@ -234,14 +285,14 @@
         actBtn("copy", e.id, "Copiar") +
         actBtn("shareImage", e.id, "Imagen") +
         actBtn("comments", e.id, "Comentarios (" + n + ")");
-      if (ST.hasEntry(e.id)) foot += actBtn("edit", e.id, "Editar") + actBtn("del", e.id, "Eliminar", " btn--danger");
+      if (own) foot += (canEdit ? actBtn("edit", e.id, "Editar") : "") + actBtn("del", e.id, "Eliminar", " btn--danger");
       foot += "</div>";
     }
 
     return '<article class="post surface">' +
-      '<div class="post__head">' + typeBadge + "<span>" + statusBadges(e) + "</span></div>" +
+      '<div class="post__head">' + typeBadge + "<span>" + editBadges("entry", e, own) + statusBadges(e) + "</span></div>" +
       title +
-      '<p class="post__text">' + esc(e.text) + "</p>" +
+      bodyHtml("post__text", e.text, e.doc, "escritos") +
       '<div class="orn" aria-hidden="true"></div>' +
       '<p class="post__by">' + esc(by) + "</p>" +
       metaHtml + foot + "</article>";
@@ -257,13 +308,26 @@
     return (type || "") + ":" + (targetId || "") + ":" + (parentId || "");
   }
 
+  /* Formulario de comentario/respuesta: usa el editor reducido (perfil "tertulia"). */
   function commentForm(type, targetId, parentId, placeholder) {
-    var id = "cm-" + (++uid);
-    var draft = C.S.commentDrafts[commentDraftKey(type, targetId, parentId)] || "";
+    var id = "cm-" + (++uid), key = commentDraftKey(type, targetId, parentId);
+    var draft = C.S.commentDrafts[key] || "";
+    var doc = draft ? RT.parseDraft(draft, "tertulia", C.ST.LIMITS.comment) : null;
     return '<form class="reply-form" data-form="comment" data-type="' + type + '" data-target="' + C.esc(targetId) + '" data-parent="' + C.esc(parentId || "") + '">' +
-      '<label class="sr-only" for="' + id + '">' + C.esc(placeholder) + "</label>" +
-      '<textarea id="' + id + '" name="text" maxlength="' + C.ST.LIMITS.comment + '" placeholder="' + C.esc(placeholder) + '" required>' + C.esc(draft) + "</textarea>" +
+      '<label class="sr-only" id="' + id + '-l" for="' + id + '">' + C.esc(placeholder) + "</label>" +
+      E.hostHtml({ kind: "comment", profile: "tertulia", id: id, labelId: id + "-l", name: "text", max: C.ST.LIMITS.comment, doc: doc, placeholder: placeholder, draftKey: key, required: true, compact: true }) +
       '<button class="btn btn--sm" type="submit">Enviar</button></form>';
+  }
+
+  /* Edición de un comentario propio dentro de su plazo. */
+  function commentEditForm(c) {
+    var id = "ce-" + (++uid);
+    return '<form class="reply-form reply-form--edit" data-form="commentEdit" data-id="' + C.esc(c.id) + '">' +
+      '<label class="sr-only" id="' + id + '-l" for="' + id + '">Editar comentario</label>' +
+      E.hostHtml({ kind: "comment", profile: "tertulia", id: id, labelId: id + "-l", name: "text", max: C.ST.LIMITS.comment, doc: c.doc, text: c.text, placeholder: "Editar comentario", required: true, compact: true }) +
+      '<div class="reply-form__side"><button class="btn btn--sm btn--on" type="submit">Guardar</button>' +
+      '<button class="btn btn--sm" type="button" data-act="cancelEditComment" data-id="' + C.esc(c.id) + '">Cancelar</button></div>' +
+      statLine("comment", c.id, true, "edit-status reply-form__status") + "</form>";
   }
 
   function threadHtml(type, targetId, closed) {
@@ -273,13 +337,14 @@
     var roots = all.filter(function (c) { return !c.parentId || !ids[c.parentId]; });
 
     function item(c, isReply) {
-      var foot = "";
+      var foot = "", mine = c.publishedBy === LOCAL && localComments.some(function (x) { return x.id === c.id; });
       if (!isReply && !closed) foot += actBtn("reply", c.id, "Responder");
-      if (c.publishedBy === LOCAL && localComments.some(function (x) { return x.id === c.id; })) foot += actBtn("delComment", c.id, "Eliminar", " btn--danger");
+      if (mine && editableNow("comment", c)) foot += actBtn("editComment", c.id, "Editar");
+      if (mine) foot += actBtn("delComment", c.id, "Eliminar", " btn--danger");
       var kids = isReply ? "" : all.filter(function (k) { return k.parentId === c.id; }).map(function (k) { return item(k, true); }).join("");
       return '<div class="comment' + (isReply ? " comment--reply" : "") + '">' +
-        '<div class="comment__meta"><b>' + C.esc(c.authorName) + "</b> · " + C.esc(fmtDate(c.createdAt)) + "</div>" +
-        '<p class="comment__text">' + C.esc(c.text) + "</p>" +
+        '<div class="comment__meta"><b>' + C.esc(c.authorName) + "</b> · " + C.esc(fmtDate(c.createdAt)) + (c.editedAt ? " · editado" : "") + (mine ? " " + editBadges("comment", c, true) : "") + "</div>" +
+        bodyHtml("comment__text", c.text, c.doc, "tertulia", " data-comment-body") +
         (foot ? '<div class="comment__foot">' + foot + "</div>" : "") +
         (!isReply && C.S.replyTo === c.id ? commentForm(type, targetId, c.id, "Tu respuesta") : "") +
         kids + "</div>";
@@ -596,10 +661,11 @@
         '<article class="conv conv--detail surface">' +
           '<div class="conv__top"><span class="conv__type">' + esc(labelOf(D.CONV_TYPES, t.type || "libre")) + "</span>" + topicBadges(t, s) + "</div>" +
           '<h3 class="conv__title">' + esc(t.title) + "</h3>" +
-          (t.prompt ? '<p class="conv__prompt conv__prompt--full">' + esc(t.prompt) + "</p>" : "") +
-          '<p class="conv__meta">' + esc(t.authorName) + " · " + esc(fmtDate(t.createdAt)) + (t.theme ? " · " + esc(labelOf(D.CONV_THEMES, t.theme)) : "") + "</p>" +
+          (t.prompt ? bodyHtml("conv__prompt conv__prompt--full", t.prompt, t.promptDoc, "tertulia") : "") +
+          '<p class="conv__meta">' + esc(t.authorName) + " · " + esc(fmtDate(t.createdAt)) + (t.editedAt ? " · editado" : "") + (t.theme ? " · " + esc(labelOf(D.CONV_THEMES, t.theme)) : "") + (mine ? " " + editBadges("topic", t, true) : "") + "</p>" +
           (t.tags.length ? '<p class="conv__tags">' + t.tags.map(function (g) { return "#" + esc(g); }).join(" ") + "</p>" : "") +
           '<p class="conv__stats">' + plural(s.replies, "respuesta", "respuestas") + " · " + plural(s.people, "participante", "participantes") + "</p>" +
+          (mine && editableNow("topic", t) ? '<button class="btn btn--sm" data-act="editTopic" data-id="' + esc(t.id) + '">Editar tema</button>' : "") +
           (mine && t.type === "pregunta" ? '<button class="btn btn--sm" data-act="resolveTopic" data-id="' + esc(t.id) + '">' + (t.resolved ? "Reabrir pregunta" : "Marcar como resuelta") + "</button>" : "") +
           (related.length ? '<div class="stack"><span class="muted">Lecturas relacionadas</span>' +
             related.map(function (e) { return actBtn("comments", e.id, esc(snippet(e))); }).join("") + "</div>" : "") +
@@ -816,10 +882,15 @@
     var type = entry ? typeOf(entry) : "";
     var L = ST.LIMITS;
     var hasClass = (v.genres || []).length || (v.themes || []).length;
+    var slot = entry ? "entry:" + entry.id : "entry:new";
+    var statusHtml = entry ? statLine("entry", entry.id, true)
+      : '<p class="edit-status">Los borradores privados se editan sin límite. Si lo publicas, tendrás ' + P.formatRemaining(P.WINDOWS.entry) + " para editarlo; después será de solo lectura.</p>";
 
     return '<form class="form" data-form="entry" data-id="' + esc(entry ? entry.id : "") + '">' +
       '<div class="field"><label for="f-title">Título (opcional)</label><input id="f-title" name="title" maxlength="' + L.title + '" value="' + esc(v.title) + '"></div>' +
-      '<div class="field"><label for="f-text">Contenido</label><textarea id="f-text" name="text" maxlength="' + L.text + '" placeholder="Escribe aquí…" required>' + esc(v.text) + "</textarea></div>" +
+      statusHtml +
+      '<div class="field"><label id="f-text-label" for="f-text">Contenido</label>' +
+        E.hostHtml({ kind: "entry", profile: "escritos", id: "f-text", labelId: "f-text-label", name: "text", max: L.text, doc: v.doc, text: v.text, placeholder: "Escribe aquí…", draftSlot: slot, sticky: true, required: true }) + "</div>" +
       '<div class="field"><label for="f-type">Tipo de escrito</label><select id="f-type" name="type" required>' +
         '<option value=""' + (type ? "" : " selected") + " disabled>Elige un tipo</option>" + optionsHtml(D.WRITING_TYPES, type) + "</select></div>" +
       '<details class="more"' + (hasClass ? " open" : "") + "><summary>Género y temática (opcional)</summary><div class=\"form\">" +
@@ -850,11 +921,23 @@
     var L = C.ST.LIMITS, D = C.D;
     return '<form class="form" data-form="topic">' +
       '<div class="field"><label for="t-title">Título o pregunta</label><input id="t-title" name="title" maxlength="' + L.topicTitle + '" placeholder="¿Qué quieres conversar?" required></div>' +
-      '<div class="field"><label for="t-prompt">Descripción (opcional)</label><textarea id="t-prompt" class="textarea--short" name="prompt" maxlength="' + L.topicPrompt + '"></textarea></div>' +
+      '<div class="field"><label id="t-prompt-label" for="t-prompt">Descripción (opcional)</label>' +
+        E.hostHtml({ kind: "topic", profile: "tertulia", id: "t-prompt", labelId: "t-prompt-label", name: "prompt", max: L.topicPrompt, placeholder: "Contexto para abrir la conversación" }) + "</div>" +
       '<div class="field"><label for="t-type">Tipo de conversación</label><select id="t-type" name="type">' + optionsHtml(D.CONV_TYPES, "libre") + "</select></div>" +
       '<div class="field"><label for="t-theme">Categoría temática</label><select id="t-theme" name="theme" required><option value="" selected disabled>Elige una categoría</option>' + optionsHtml(D.CONV_THEMES, "") + "</select></div>" +
       '<div class="field"><label for="t-tags">Etiquetas (hasta ' + FORM_TAGS + ', separadas por coma)</label><input id="t-tags" name="tags"></div>' +
       '<button class="btn btn--primary" type="submit">Abrir tema</button></form>';
+  }
+
+  /* Edición de un tema propio (título y descripción) dentro de su plazo. */
+  function topicEditFormHtml(t) {
+    var L = C.ST.LIMITS;
+    return '<form class="form" data-form="topicEdit" data-id="' + C.esc(t.id) + '">' +
+      statLine("topic", t.id, true) +
+      '<div class="field"><label for="te-title">Título o pregunta</label><input id="te-title" name="title" maxlength="' + L.topicTitle + '" value="' + C.esc(t.title) + '" required></div>' +
+      '<div class="field"><label id="te-prompt-label" for="te-prompt">Descripción (opcional)</label>' +
+        E.hostHtml({ kind: "topic", profile: "tertulia", id: "te-prompt", labelId: "te-prompt-label", name: "prompt", max: L.topicPrompt, doc: t.promptDoc, text: t.prompt, placeholder: "Contexto para abrir la conversación" }) + "</div>" +
+      '<button class="btn btn--primary" type="submit">Guardar cambios</button></form>';
   }
 
   function resetPanelHtml() {
@@ -899,6 +982,9 @@
     commentsPanel: commentsPanel,
     entryFormHtml: entryFormHtml,
     topicFormHtml: topicFormHtml,
+    topicEditFormHtml: topicEditFormHtml,
+    commentEditForm: commentEditForm,
+    editText: editText,
     resetPanelHtml: resetPanelHtml,
     exportFallbackPanelHtml: exportFallbackPanelHtml,
     syncEntryForm: syncEntryForm,

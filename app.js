@@ -11,6 +11,7 @@
   var D = Verba.data;
   var ST = Verba.storage;
   var SH = Verba.share;
+  var E = Verba.editor;
   var V = Verba.views;
 
   var LOCAL = D.LOCAL_USER_ID;
@@ -245,7 +246,7 @@
 
   function refresh() {
     V.render[S.view]();
-    if (S.panel) showPanel(false);
+    if (S.panel && !S.panelEditing) showPanel(false);   // un editor abierto no se reconstruye: se perdería el cursor y el texto en curso
   }
 
   /* ---------- Modales, foco y confirmación integrada ---------- */
@@ -307,7 +308,7 @@
 
   function focusables(container) {
     if (!container) return [];
-    var sel = 'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
+    var sel = 'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), summary, [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
     return Array.prototype.filter.call(container.querySelectorAll(sel), function (el) {
       if (el.hidden || (el.closest && el.closest("[hidden]"))) return false;
       var p = el.parentElement;
@@ -337,6 +338,7 @@
     p.hidden = false;
     syncModalState();
     Array.prototype.forEach.call(p.querySelectorAll('form[data-form="entry"]'), V.syncEntryForm);
+    E.sync();
     p.scrollTop = focusTitle ? 0 : keep;
     if (focusTitle) $("#panelTitle").focus();
   }
@@ -353,6 +355,7 @@
   function closePanel() {
     var opener = S.opener, info = S.openerInfo;
     S.panel = null;
+    S.panelEditing = false;
     S.replyTo = null;
     S.opener = null;
     S.openerInfo = null;
@@ -424,6 +427,32 @@
     openPanel(function () {
       return { title: entry ? "Editar escrito" : "Nuevo escrito", html: V.entryFormHtml(entry, preset) };
     });
+    S.panelEditing = true;
+  }
+
+  /* Estado de edición en vivo: actualiza insignias y avisos, y retira "Editar" cuando vence el plazo.
+     Es solo presentación; la regla real se vuelve a comprobar al abrir y al guardar (storage.js). */
+  var EDIT_ACT = { entry: "edit", comment: "editComment", topic: "editTopic" };
+  function tickEditStatus() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-editstat]"), function (el) {
+      var t = V.editText(el.dataset.kind, el.dataset.id, !!el.dataset.verbose);
+      if (t.text && el.textContent !== t.text) el.textContent = t.text;
+      if (el.dataset.state !== t.state) {
+        el.dataset.state = t.state;
+        if (t.state === "locked") {
+          var sel = '[data-act="' + EDIT_ACT[el.dataset.kind] + '"][data-id="' + String(el.dataset.id).replace(/"/g, '\\"') + '"]';
+          Array.prototype.forEach.call(document.querySelectorAll(sel), function (b) { b.hidden = true; });
+          if (el.dataset.verbose) toast("El plazo de edición terminó");
+        }
+      }
+    });
+  }
+  setInterval(tickEditStatus, 15000);
+
+  function failMsg(fallback) {
+    var er = ST.lastError();
+    tickEditStatus();
+    return er && er.message ? er.message : fallback;
   }
 
   /* ---------- Exportación de respaldo ---------- */
@@ -469,7 +498,11 @@
 
   var FORMS = {
     entry: function (form, fd) {
-      var text = val(fd, "text");
+      var host = form.querySelector(".vedit");
+      var content = E.read(host);
+      if (content.blocked) { toast("El editor no está disponible y este escrito tiene formato. Inténtalo con conexión."); return; }
+      if (content.over) { toast("El texto supera los " + ST.LIMITS.text + " caracteres"); return; }
+      var text = content.text;
       var visibility = val(fd, "visibility") === "public" ? "public" : "private";
       var daily = fd.get("daily") === "on";
       if (!text) { toast("Escribe el texto primero"); return; }
@@ -490,43 +523,68 @@
       var fields = {
         kind: old && V.typeOf(old) === type ? old.kind : (D.TYPE_KIND[type] || "reflection"),
         type: type, genres: fd.getAll("genres"), themes: fd.getAll("themes"),
-        title: val(fd, "title"), text: text,
+        title: val(fd, "title"), text: text, doc: content.doc,
         authorName: val(fd, "authorName") || "Tú", source: val(fd, "source"), tags: tags,
         visibility: visibility, dailyCandidate: daily,
         dailyStatus: daily ? (old && old.dailyStatus === "featured" ? "featured" : "candidate") : "none"
       };
 
       var saved = id ? ST.updateEntry(id, fields) : ST.addEntry(fields);
-      if (!saved) { toast("No se pudo guardar el escrito"); return; }
+      if (!saved) { toast(failMsg("No se pudo guardar el escrito")); return; }   // el panel y el texto siguen abiertos
+      E.release(host);
       ST.setSignature(fields.authorName);
       closePanel();
       toast(id ? "Cambios guardados" : daily ? "Guardado. Ya entra en la rotación de Hoy" : visibility === "public" ? "Publicado en Comunidad" : "Guardado en tu biblioteca");
     },
 
     comment: function (form, fd) {
-      var text = val(fd, "text");
-      if (!text) { toast("Escribe el comentario primero"); return; }
+      var host = form.querySelector(".vedit"), content = E.read(host);
+      if (content.over) { toast("El comentario supera los " + ST.LIMITS.comment + " caracteres"); return; }
+      if (content.empty) { toast("Escribe el comentario primero"); return; }
       var c = ST.addComment({
         targetType: form.dataset.type, targetId: form.dataset.target,
-        parentId: form.dataset.parent || null, authorName: ST.signature(), text: text
+        parentId: form.dataset.parent || null, authorName: ST.signature(), text: content.text, doc: content.doc
       });
-      if (!c) { toast("No se pudo publicar el comentario"); return; }
+      if (!c) { toast(failMsg("No se pudo publicar el comentario")); return; }
+      E.release(host);
       delete S.commentDrafts[V.commentDraftKey(form.dataset.type, form.dataset.target, form.dataset.parent)];
       S.replyTo = null;
       refresh();
       toast("Comentario publicado");
     },
 
+    commentEdit: function (form) {
+      var host = form.querySelector(".vedit"), content = E.read(host);
+      if (content.over) { toast("El comentario supera los " + ST.LIMITS.comment + " caracteres"); return; }
+      if (content.empty) { toast("El comentario no puede quedar vacío"); return; }
+      if (!ST.updateComment(form.dataset.id, { text: content.text, doc: content.doc })) { toast(failMsg("No se pudo guardar el comentario")); return; }
+      E.release(host);
+      refresh();
+      toast("Comentario actualizado");
+    },
+
+    topicEdit: function (form, fd) {
+      var host = form.querySelector(".vedit"), content = E.read(host), title = val(fd, "title");
+      if (!title) { toast("Escribe el título primero"); return; }
+      if (content.over) { toast("La descripción supera los " + ST.LIMITS.topicPrompt + " caracteres"); return; }
+      if (!ST.updateTopic(form.dataset.id, { title: title, prompt: content.text, promptDoc: content.doc })) { toast(failMsg("No se pudo guardar el tema")); return; }
+      E.release(host);
+      closePanel();
+      toast("Tema actualizado");
+    },
+
     topic: function (form, fd) {
       var title = val(fd, "title");
+      var pHost = form.querySelector(".vedit"), pContent = E.read(pHost);
+      if (pContent.over) { toast("La descripción supera los " + ST.LIMITS.topicPrompt + " caracteres"); return; }
       if (!title) { toast("Escribe el tema primero"); return; }
       if (!val(fd, "theme")) { toast("Elige una categoría temática"); form.elements.theme.focus(); return; }
       var t = ST.addTopic({
-        title: title, prompt: val(fd, "prompt"), tags: tagList(val(fd, "tags")),
+        title: title, prompt: pContent.text, promptDoc: pContent.doc, tags: tagList(val(fd, "tags")),
         type: val(fd, "type"), theme: val(fd, "theme"),
         authorName: ST.signature(), visibility: "public", entryIds: []
       });
-      if (!t) { toast("No se pudo crear el tema"); return; }
+      if (!t) { toast(failMsg("No se pudo crear el tema")); return; }
       S.topicId = t.id;
       closePanel();
       setView("tertulia");
@@ -603,7 +661,45 @@
     publish: function () { openEntryForm(null, { visibility: "public" }); },
     edit: function (id) {
       var e = ST.entries().filter(function (x) { return x.id === id; })[0];
-      if (e) openEntryForm(e);
+      if (!e) return;
+      var st = ST.editStatus("entry", id);
+      if (st && st.state === "locked") { toast("El plazo de edición terminó: este escrito es de solo lectura"); refresh(); return; }
+      openEntryForm(e);
+    },
+    editTopic: function (id) {
+      var t = V.topicById(id);
+      if (!t) return;
+      var st = ST.editStatus("topic", id);
+      if (st && st.state === "locked") { toast("El plazo de edición terminó: este tema es de solo lectura"); refresh(); return; }
+      openPanel(function () { return { title: "Editar tema", html: V.topicEditFormHtml(t) }; });
+      S.panelEditing = true;
+    },
+    editComment: function (id, btn) {
+      var c = V.allComments().filter(function (x) { return x.id === id; })[0];
+      var st = ST.editStatus("comment", id);
+      if (!c || !btn) return;
+      if (st && st.state === "locked") { toast("El plazo de edición terminó"); refresh(); return; }
+      var li = btn.closest(".comment");
+      if (!li || li.querySelector(".reply-form--edit")) return;
+      var body = li.querySelector("[data-comment-body]");
+      if (!body) return;
+      var wrap = document.createElement("div");
+      wrap.innerHTML = V.commentEditForm(c);
+      var f = wrap.firstElementChild;
+      body.hidden = true;
+      body.parentNode.insertBefore(f, body.nextSibling);
+      f.querySelector(".vedit").dataset.focus = "1";
+      E.sync();
+    },
+    cancelEditComment: function (id, btn) {
+      var f = btn && btn.closest("form");
+      var li = f && f.closest(".comment");
+      if (!li) return;
+      var body = li.querySelector("[data-comment-body]");
+      f.remove();
+      if (body) body.hidden = false;
+      var again = li.querySelector('[data-act="editComment"]');
+      if (again) again.focus();
     },
     del: function (id) {
       openConfirm({
@@ -641,8 +737,8 @@
       wrap.innerHTML = V.commentForm(type, targetId, id, "Tu respuesta");
       var formEl = wrap.firstElementChild;
       commentEl.insertBefore(formEl, firstKid || null);
-      var ta = formEl.querySelector("textarea");
-      if (ta) ta.focus();
+      formEl.querySelector(".vedit").dataset.focus = "1";
+      E.sync();
     },
     delComment: function (id) {
       var c = V.allComments().filter(function (x) { return x.id === id; })[0];
@@ -674,8 +770,14 @@
     backTopics: function () { clearSearchTimer("t"); S.topicId = null; S.replyTo = null; V.render.tertulia(); $(".views").scrollTop = 0; },
     replyTopic: function (id) { S.topicId = id; S.replyTo = null; V.render.tertulia(); ACT.focusReply(); },
     focusReply: function () {
-      var box = document.querySelector("#view-tertulia .thread ~ .reply-form textarea");
-      if (box) { box.scrollIntoView({ block: "center" }); box.focus(); }
+      var form = document.querySelector("#view-tertulia .thread ~ .reply-form");
+      var host = form && form.querySelector(".vedit");
+      if (!host) return;
+      host.dataset.focus = "1";                       // el editor toma el foco en cuanto está listo
+      E.sync();
+      var box = host.querySelector("textarea");       // mientras carga, el textarea de respaldo
+      if (box) box.focus();
+      host.scrollIntoView({ block: "center" });
     },
     resolveTopic: function (id) {
       var t = V.topicById(id);
@@ -845,12 +947,23 @@
 
   /* ---------- Inicio ---------- */
 
+  /* Borradores de comentarios en memoria (como antes), ahora desde el editor. */
+  E.onChange = function (host) {
+    var key = host.dataset.draftKey;
+    if (key == null) return;
+    var c = E.read(host);
+    if (c.empty) delete S.commentDrafts[key];
+    else S.commentDrafts[key] = c.doc ? JSON.stringify(c.doc) : c.text;
+  };
+
   ST.onError(function () { toast("No se pudo guardar en este dispositivo"); });
   ST.init(D);
   document.documentElement.setAttribute("data-theme", ST.theme());
   syncThemeColor();
   applyReading();
   setView("today");
+  E.start($("#app"));
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) tickEditStatus(); });
 
   Verba.app = {
     setView: setView,

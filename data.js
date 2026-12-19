@@ -34,6 +34,10 @@
    @property {string[]=}   genres        (v2) Géneros literarios, hasta 3
    @property {string[]=}   themes        (v2) Temáticas, hasta 3
    @property {number=}     likeCount     (v2) Me gusta de otras personas (el propio va aparte, en storage)
+   @property {Object|null=} doc          (v3) Contenido enriquecido (JSON, ver richtext.js). "text" es siempre su proyección en texto plano
+   @property {string=}     publishedAt   (v3) Primera publicación (ISO); se fija una vez y no se reinicia. Vacío = nunca publicado
+   @property {string=}     editedAt      (v3) Último cambio de contenido (ISO); vacío = sin ediciones
+   @property {boolean=}    legacy        (v3) Publicado antes del editor: su plazo de edición es la transición única de 7 días
 
    @typedef {Object} Comment          Comentario sobre una lectura o una tertulia; admite un nivel de respuestas.
    @property {string}      id
@@ -43,12 +47,16 @@
    @property {string}      authorName
    @property {string}      publishedBy   User.id
    @property {string}      text
+   @property {Object|null=} doc          (v3) Contenido enriquecido; "text" es su proyección
+   @property {string=}     editedAt      (v3)
    @property {string}      createdAt
 
    @typedef {Object} DebateTopic      Tema de tertulia / opinión.
    @property {string}      id
    @property {string}      title         La pregunta, en una línea
-   @property {string}      prompt        Contexto breve para abrir la conversación
+   @property {string}      prompt        Contexto breve para abrir la conversación (texto plano)
+   @property {Object|null=} promptDoc    (v3) Descripción enriquecida; "prompt" es su proyección
+   @property {string=}     editedAt      (v3)
    @property {string}      authorName
    @property {string}      publishedBy
    @property {string}      createdAt
@@ -70,7 +78,7 @@
 
   var V = (root.Verba = root.Verba || {});
 
-  var SCHEMA_VERSION = 2;
+  var SCHEMA_VERSION = 3;            // v3: editor enriquecido (doc, publishedAt, editedAt, legacy)
   var LOCAL_USER_ID = "u-local";            // el backend lo reemplazará por el id de la sesión
   var CATALOG_PUBLISHER = "verba";
   var CATALOG_DATE = "2026-12-01T00:00:00.000Z";

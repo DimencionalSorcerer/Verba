@@ -1,12 +1,21 @@
 /* Verba · sw.js — caché offline. Sube CACHE cada vez que cambies archivos de CORE_REQUIRED. */
-const CACHE = "verba-v22";
+const CACHE = "verba-v23";
 const FONT_CACHE = "verba-fonts-v1";
+/* Motor del editor (~390 KB, ~125 KB gzip): NO se precachea en la instalación. Se descarga la
+   primera vez que alguien abre un editor y desde entonces funciona sin conexión. Vive en su propia
+   caché para que subir CACHE (cambios de la app) no lo borre; si recompilas el bundle, sube
+   EDITOR_CACHE y el ?v= de editor.js. Sin conexión y sin haberlo usado antes, el editor cae a texto simple. */
+const EDITOR_CACHE = "verba-editor-v1";
+const EDITOR_PATH = "/vendor/verba-editor.js";
 const CORE_REQUIRED = [
   "./",
   "index.html",
   "styles.css",
   "data.js",
+  "richtext.js",
+  "policy.js",
   "storage.js",
+  "editor.js",
   "share.js",
   "views.js",
   "app.js"
@@ -55,7 +64,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(
-        keys.filter((k) => k.startsWith("verba-") && k !== CACHE && k !== FONT_CACHE).map((k) => caches.delete(k))
+        keys.filter((k) => k.startsWith("verba-") && k !== CACHE && k !== FONT_CACHE && k !== EDITOR_CACHE).map((k) => caches.delete(k))
       ))
       .then(() => self.clients.claim())
   );
@@ -68,6 +77,21 @@ self.addEventListener("fetch", (event) => {
   const sameOrigin = url.origin === self.location.origin;
   const isFont = FONT_HOSTS.includes(url.hostname);
   if (!sameOrigin && !isFont) return;
+
+  if (sameOrigin && url.pathname.endsWith(EDITOR_PATH)) {
+    /* Caché primero (el contenido va versionado por el nombre de la caché); si no está, red y se guarda. */
+    event.respondWith(
+      caches.open(EDITOR_CACHE).then((cache) =>
+        cache.match(req, { ignoreSearch: true }).then((cached) =>
+          cached || fetch(req).then((res) => {
+            if (res && res.ok && res.type === "basic") cache.put(req, res.clone());
+            return res;
+          }).catch(() => new Response("", { status: 504, statusText: "Offline" }))
+        )
+      )
+    );
+    return;
+  }
 
   if (sameOrigin && (req.mode === "navigate" || isCoreRequired(url))) {
     /* Archivos esenciales: red primero para no atrapar versiones antiguas; si falla, caché offline. */
