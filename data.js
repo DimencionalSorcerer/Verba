@@ -38,6 +38,10 @@
    @property {string=}     publishedAt   (v3) Primera publicación (ISO); se fija una vez y no se reinicia. Vacío = nunca publicado
    @property {string=}     editedAt      (v3) Último cambio de contenido (ISO); vacío = sin ediciones
    @property {boolean=}    legacy        (v3) Publicado antes del editor: su plazo de edición es la transición única de 7 días
+   @property {"classic"|"community"=} origin  (v3.1) Procedencia de la lectura: obra clásica o de dominio público, o escrito de una
+                                         persona de Verba. Opcional: si falta se deriva de publishedBy (catálogo → classic, el resto → community)
+   @property {string=}     honor         (v3.1) Distinción editorial que muestra Hoy junto a la categoría (p. ej. "Selección Nacional").
+                                         Solo existe si se asigna de verdad; nunca se genera sola
 
    @typedef {Object} Comment          Comentario sobre una lectura o una tertulia; admite un nivel de respuestas.
    @property {string}      id
@@ -132,7 +136,8 @@
       dailyCandidate: true,
       dailyStatus: "candidate",
       savedCount: 0,
-      tags: []
+      tags: [],
+      origin: "classic"
     };
   }
 
@@ -265,7 +270,7 @@
     o = o || {};
     return { id: id, kind: kind, type: type, title: title, text: text, authorName: who, source: o.source || "", publishedBy: uid,
       createdAt: date, visibility: o.vis || "public", dailyCandidate: !!o.cand, dailyStatus: o.status || "none",
-      savedCount: o.saves || 0, tags: o.tags || [], genres: o.genres || [], themes: o.themes || [], likeCount: o.likes || 0, isMock: true };
+      savedCount: o.saves || 0, tags: o.tags || [], genres: o.genres || [], themes: o.themes || [], likeCount: o.likes || 0, origin: "community", isMock: true };
   }
   function MT(id, title, prompt, who, uid, date, type, theme, o) {
     o = o || {};

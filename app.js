@@ -20,7 +20,7 @@
   var S = {
     view: "today",
     off: 0,              // desplazamiento sobre la lectura de hoy
-    c: V.cFresh(),       // filtros y orden de Comunidad (independientes de Tertulia)
+    c: V.cFresh(),       // filtros y orden de Explorar (antes Comunidad; independientes de Tertulia)
     t: V.tFresh(),       // filtros y orden de Tertulia
     lib: "saved",        // sub-sección de Biblioteca
     topicId: null,       // tema activo de Tertulia
@@ -33,7 +33,8 @@
     confirmOpenerInfo: null,
     commentDrafts: {},   // borradores de comentarios sin enviar por clave type:target:parent
     profileDraft: null,  // borrador sin guardar del formulario de perfil en Ajustes
-    share: null          // estado del panel «Compartir como imagen»
+    share: null,         // estado del panel «Compartir como imagen»
+    slide: ""            // dirección de la última navegación en Hoy ("prev" | "next"), solo para la animación
   };
 
   var searchTimers = { c: null, t: null };
@@ -412,6 +413,12 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-act="save"]'), function (b) {
       if (b.dataset.id !== id) return;
       b.setAttribute("aria-pressed", String(saved));
+      if (b.classList.contains("iact")) {            // botón de solo icono (Hoy): cambia el estado y la etiqueta, no el contenido
+        var lbl = saved ? "Quitar de guardados" : "Guardar";
+        b.setAttribute("aria-label", lbl);
+        b.title = lbl;
+        return;
+      }
       if (!b.classList.contains("btn--text")) {
         b.classList.toggle("btn--on", saved);
         b.textContent = saved ? "♥ Guardada" : "♡ Guardar";
@@ -534,7 +541,7 @@
       E.release(host);
       ST.setSignature(fields.authorName);
       closePanel();
-      toast(id ? "Cambios guardados" : daily ? "Guardado. Ya entra en la rotación de Hoy" : visibility === "public" ? "Publicado en Comunidad" : "Guardado en tu biblioteca");
+      toast(id ? "Cambios guardados" : daily ? "Guardado. Ya entra en la rotación de Hoy" : visibility === "public" ? "Publicado en Explorar" : "Guardado en tu biblioteca");
     },
 
     comment: function (form, fd) {
@@ -628,8 +635,8 @@
 
   var ACT = {
     setTheme: function (theme) { applyTheme(theme); refresh(); toast("Tema actualizado"); },
-    prev: function () { S.off--; V.render.today(); },
-    next: function () { S.off++; V.render.today(); },
+    prev: function () { S.off--; S.slide = "prev"; V.render.today(); },
+    next: function () { S.off++; S.slide = "next"; V.render.today(); },
     save: function (id) {
       holdFeed();
       ST.toggleSaved(id);
@@ -823,6 +830,29 @@
     var b = ev.target.closest("[data-act]");
     if (b && ACT[b.dataset.act]) ACT[b.dataset.act](b.dataset.id, b);
   });
+
+  /* Hoy: deslizar la tarjeta horizontalmente cambia de lectura. No actúa sobre botones, enlaces ni
+     campos, ni cuando hay texto seleccionado, y el desplazamiento vertical sigue siendo del navegador. */
+  (function () {
+    var host = $("#view-today"), start = null, MIN = 56;
+    function interactive(t) { return !!(t.closest && t.closest("a, button, input, textarea, select, summary, [contenteditable]")); }
+    host.addEventListener("touchstart", function (ev) {
+      var t = ev.target;
+      if (ev.touches.length !== 1 || !t.closest || !t.closest("[data-swipe]") || interactive(t)) { start = null; return; }
+      start = { x: ev.touches[0].clientX, y: ev.touches[0].clientY, t: Date.now() };
+    }, { passive: true });
+    host.addEventListener("touchend", function (ev) {
+      var s = start;
+      start = null;
+      if (!s || S.view !== "today" || S.panel) return;
+      var sel = window.getSelection && window.getSelection();
+      if (sel && String(sel).length) return;
+      var c = ev.changedTouches[0], dx = c.clientX - s.x, dy = c.clientY - s.y;
+      if (Math.abs(dx) < MIN || Math.abs(dx) < Math.abs(dy) * 1.5 || Date.now() - s.t > 800) return;
+      ACT[dx < 0 ? "next" : "prev"]();
+    }, { passive: true });
+    host.addEventListener("touchcancel", function () { start = null; }, { passive: true });
+  })();
 
   document.addEventListener("submit", function (ev) {
     var f = ev.target.closest("form[data-form]");

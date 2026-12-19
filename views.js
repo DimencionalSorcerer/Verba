@@ -359,38 +359,91 @@
 
   function greetingHtml() {
     var h = new Date().getHours();
-    var p = h >= 5 && h < 12 ? ["Buenos días", "mañana"]
-      : h >= 12 && h < 19 ? ["Buenas tardes", "tarde"]
-      : ["Buenas noches", "noche"];
+    var p = h >= 5 && h < 12 ? "Buenos días" : h >= 12 && h < 19 ? "Buenas tardes" : "Buenas noches";
     var n = C.ST.signature().trim();
     var first = n !== "Tú" && n.split(/\s+/).length === 1 ? n : "";
-    return '<div class="greeting"><h2 class="greeting__title">' + p[0] + (first ? ", " + C.esc(first) : "") + "</h2>" +
-      '<p class="muted">Una lectura para esta ' + p[1] + ".</p></div>";
+    var d = new Date().toLocaleDateString("es-DO", { weekday: "long", day: "numeric", month: "long" });
+    return '<div class="greeting"><h2 class="greeting__title">' + p + (first ? ", " + C.esc(first) : "") + "</h2>" +
+      '<p class="muted">' + C.esc(d.charAt(0).toUpperCase() + d.slice(1)) + "</p></div>";
+  }
+
+  /* ---- Hoy: procedencia, extracto, iconos y mascota ---- */
+
+  var EXCERPT_MAX = 280;   // caracteres visibles antes de recortar
+
+  /* Procedencia de una lectura. Si el dato opcional "origin" falta, se deriva de quién la publicó. */
+  function originOf(e) {
+    return e.origin === "classic" || e.origin === "community" ? e.origin
+      : e.publishedBy === C.D.CATALOG_PUBLISHER ? "classic" : "community";
+  }
+
+  /* Insignia de los escritos de la comunidad. Una distinción ("honor") solo se muestra si existe en el dato. */
+  function originBadge(e) {
+    if (originOf(e) !== "community") return "";
+    var label = e.honor || (e.dailyStatus === "featured" ? "Voz destacada" : "Voz de la comunidad");
+    return '<span class="rcard__badge">' + C.esc(label) + "</span>";
+  }
+
+  /* Recorta por estrofa, luego por verso y, si no hay otra, por palabra; sin signos huérfanos. */
+  function excerpt(text) {
+    text = String(text);
+    if (text.length <= EXCERPT_MAX) return { text: text, cut: false };
+    var head = text.slice(0, EXCERPT_MAX + 1), floor = EXCERPT_MAX * 0.4, at = -1, m, re = /\n[ \t]*\n/g;
+    while ((m = re.exec(head))) { if (m.index <= EXCERPT_MAX) at = m.index; }
+    if (at < floor) at = head.lastIndexOf("\n", EXCERPT_MAX);
+    if (at < floor) at = head.slice(0, EXCERPT_MAX + 1).search(/\s\S*$/);
+    if (at < 1) at = EXCERPT_MAX;
+    var out = head.slice(0, at).replace(/[\s,;:.\-\u2013\u2014(\[\u00BF\u00A1"\u201C\u00AB'\u2018]+$/, "");
+    if (!out) out = head.slice(0, EXCERPT_MAX).replace(/\s+$/, "");
+    return { text: out + "\u2026", cut: true };
+  }
+
+  var ICONS = {
+    heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+    comment: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    share: '<path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/>',
+    prev: '<path d="m15 18-6-6 6-6"/>',
+    next: '<path d="m9 18 6-6-6-6"/>'
+  };
+  function icon(name) { return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + ICONS[name] + "</svg>"; }
+
+  function actIcon(act, id, name, label, extra, count) {
+    return '<button class="iact' + (extra || "") + '" data-act="' + act + '" data-id="' + C.esc(id) + '" aria-label="' + C.esc(label) + '" title="' + C.esc(label) + '">' +
+      icon(name) + (count == null ? "" : '<span class="iact__n">' + count + "</span>") + "</button>";
   }
 
   function renderToday() {
     var e = currentDaily(), esc = C.esc;
     var saved = C.ST.isSaved(e.id);
     var n = commentsFor("entry", e.id).length;
-    var sub = [e.title, e.source, sharedBy(e)].filter(Boolean).join(" · ");
-    var date = C.S.off === 0
-      ? "Hoy, " + new Date().toLocaleDateString("es-DO", { weekday: "long", day: "numeric", month: "long" })
-      : "Navegando";
+    var ex = excerpt(e.text);
+    var origin = originOf(e);
+    var sub = [e.title, e.source, sharedBy(e)].filter(Boolean).join(" \u00B7 ");
+    var slide = C.S.slide || "";
+    C.S.slide = "";
 
     C.$("#view-today").innerHTML =
-      '<div class="today">' + (C.S.off === 0 ? greetingHtml() : "") +
-        '<div class="today__meta"><span>' + esc(date) + "</span><span>" + esc(C.D.KINDS[e.kind]) + "</span></div>" +
-        '<div class="today__body"><blockquote class="quote" style="font-size:calc(' + fontSize(e.text.length) + 'px * var(--read-scale, 1))">' + esc(e.text) + "</blockquote></div>" +
-        '<div class="orn" aria-hidden="true"></div>' +
-        '<div class="byline"><b>' + esc(e.authorName) + "</b>" + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>" +
-        '<div class="actions">' +
-          '<button class="btn" data-act="prev">‹ Anterior</button>' +
-          '<button class="btn' + (saved ? " btn--on" : "") + '" data-act="save" data-id="' + esc(e.id) + '">' + (saved ? "♥ Guardada" : "♡ Guardar") + "</button>" +
-          '<button class="btn" data-act="copy" data-id="' + esc(e.id) + '">Copiar</button>' +
-          '<button class="btn" data-act="next">Sig. ›</button>' +
+      '<div class="today">' +
+        (C.S.off === 0 ? greetingHtml() : '<div class="greeting"><h2 class="greeting__title">Navegando</h2><p class="muted">Desliza para seguir leyendo.</p></div>') +
+        '<div class="today__stage">' +
+          '<button class="edge edge--prev" data-act="prev" aria-label="Lectura anterior">' + icon("prev") + "</button>" +
+          '<article class="rcard rcard--' + origin + '" data-swipe aria-label="Lectura de hoy">' +
+            '<div class="rcard__top"><div class="rcard__tags"><span class="rcard__cat">' + esc(C.D.KINDS[e.kind]) + "</span>" + originBadge(e) + "</div>" +
+              actIcon("shareImage", e.id, "share", "Compartir como imagen", " iact--quiet") + "</div>" +
+            '<div class="today__body' + (slide ? " today__body--" + slide : "") + '"><blockquote class="quote" style="font-size:calc(' + fontSize(ex.text.length) + 'px * var(--read-scale, 1))">' + esc(ex.text) + "</blockquote></div>" +
+            '<div class="orn" aria-hidden="true"></div>' +
+            (ex.cut ? '<button class="more-link" data-act="comments" data-id="' + esc(e.id) + '">Leer obra completa \u2192</button>' : "") +
+            '<div class="byline"><b>' + esc(e.authorName) + "</b>" + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>" +
+            '<div class="rcard__actions">' +
+              '<button class="iact" data-act="save" data-id="' + esc(e.id) + '" aria-pressed="' + saved + '" aria-label="' + (saved ? "Quitar de guardados" : "Guardar") + '" title="' + (saved ? "Quitar de guardados" : "Guardar") + '">' + icon("heart") + "</button>" +
+              actIcon("comments", e.id, "comment", "Comentarios: " + n, "", n) +
+              actIcon("copy", e.id, "copy", "Copiar texto") +
+            "</div>" +
+          "</article>" +
+          '<button class="edge edge--next" data-act="next" aria-label="Lectura siguiente">' + icon("next") + "</button>" +
         "</div>" +
-        '<div class="row center" style="gap:var(--gap-3)">' + actBtn("comments", e.id, "Comentarios (" + n + ")") + actBtn("shareImage", e.id, "Compartir imagen") + "</div>" +
-        (C.S.off === 0 ? '<p class="muted" style="text-align:center">' + esc(nextChangeLabel()) + "</p>" : "") +
+        (C.S.off === 0 ? '<p class="today__next">' + esc(nextChangeLabel()) + "</p>" : "") +
       "</div>";
   }
 

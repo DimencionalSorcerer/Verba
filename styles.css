@@ -309,25 +309,25 @@ summary:focus-visible {
 .feed { display: flex; flex-direction: column; gap: var(--gap-2); padding-bottom: var(--gap-2); }
 
 /* — Hoy: una lectura a pantalla completa (comportamiento original) — */
-.today { min-height: 100%; display: flex; flex-direction: column; gap: var(--gap-2); }
-.today__meta { display: flex; justify-content: space-between; color: var(--soft); font-size: var(--fs-sm); }
-.today__body { flex: 1; min-height: 0; display: flex; align-items: center; overflow-y: auto; }
+.today { width: 100%; display: flex; flex-direction: column; gap: var(--gap-3); }
+.today__stage { position: relative; }
+.today__body { display: flex; align-items: center; }
 
 .quote {
   width: 100%;
   font-family: var(--serif);
-  line-height: 1.36;
+  line-height: 1.6;
   white-space: pre-line;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+  hanging-punctuation: first;
   border-left: 2px solid var(--accent);
   padding-left: var(--gap-3);
 }
 
-.byline { font-size: var(--fs-md); line-height: 1.4; }
+.byline { margin-top: var(--gap-2); font-size: var(--fs-md); line-height: 1.4; }
 .byline b { font-weight: 600; }
 .byline span { display: block; color: var(--soft); font-size: var(--fs-sm); }
-
-.actions { display: grid; grid-template-columns: 1fr 1.25fr 1fr 1fr; gap: var(--gap-1); }
-.actions .btn { padding: 0 4px; }
 
 /* — Tarjeta de feed (comunidad y biblioteca) — */
 .post__head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--gap-2); margin-bottom: var(--gap-1); }
@@ -461,82 +461,36 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
   flex-direction: column;
 }
 
-/* Tarjeta editorial centrada en la pestaña Hoy */
+/* Hoy: la vista queda sobre el fondo general y centrada; la tarjeta de lectura es .rcard */
 #view-today:not([hidden]) {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 22px 18px;
+  padding: 6px 2px 14px;
   margin-block: auto;
   width: 100%;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
   min-height: auto;
 }
 
 #view-today .quote {
-  margin-block: 14px;
+  margin-block: 10px 6px;
   font-size: clamp(22px, 6vw, 30px);
-  line-height: 1.45;
 }
-/* 11. Diseño Web de Escritorio (pantallas >= 900px) */
+/* 11. Diseño Web de Escritorio (pantallas >= 900px)
+   Una sola columna centrada; la barra de pestañas sigue horizontal y abajo en todos los tamaños. */
 @media (min-width: 900px) {
   .app {
-    max-width: 1120px;
+    max-width: 776px;
     margin: 16px auto;
     height: calc(100% - 32px);
-    padding: 24px;
-    display: grid;
-    grid-template-columns: 230px 1fr;
-    grid-template-rows: auto 1fr;
-    grid-template-areas:
-      "head main"
-      "nav  main";
-    column-gap: 32px;
-    row-gap: 20px;
+    padding: 22px 28px 10px;
   }
 
-  .app__head {
-    grid-area: head;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    padding-bottom: 16px;
-    border-bottom: 1px solid var(--line);
-  }
+  .app__brand { font-size: 26px; }
 
-  .app__brand {
-    font-size: 26px;
-  }
+  .tab { min-height: 56px; font-size: var(--fs-sm); }
 
-  .tabs {
-    grid-area: nav;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-    padding-top: 0;
-    border-top: 0;
-    border-right: 1px solid var(--line);
-    padding-right: 20px;
-  }
-
-  .tab {
-  flex-direction: row;
-  justify-content: flex-start;
-  gap: 12px;
-  min-height: var(--tap);
-  text-align: left;
-  padding: 0 16px;
-  font-size: var(--fs-md);
-}
-
-  .views {
-    grid-area: main;
-    padding-right: 8px;
-  }
+  .views { padding-right: 8px; }
 
   .view {
     max-width: 720px;
@@ -564,13 +518,6 @@ textarea.textarea--short { min-height: 64px; font-family: var(--sans); }
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
 }
 
-@media (min-width: 900px) {
-  .app[data-view="community"] .app__head button,
-  .app[data-view="library"] .app__head button {
-    right: 24px;
-    bottom: 24px;
-  }
-}
 
 .app[data-panel="open"] .app__head button {
   display: none;
@@ -829,3 +776,161 @@ html[data-theme="dark"]  { --soft: #9fb0ba; }                     /* 6.0 → 7.1
 
 /* Teclado virtual: el panel deja libre el espacio que ocupa (--vv-inset lo fija editor.js). */
 .panel { padding-bottom: calc(var(--gap-3) + var(--vv-inset, 0px)); }
+
+/* 18 · Hoy rediseñado: botón Escribir, tarjeta de lectura, acciones y mascota ---------------- */
+
+/* Botón principal de escritura (cabecera). En Explorar y Biblioteca sigue siendo el botón flotante: solo icono. */
+.write-btn {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px 0 11px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1;
+}
+.write-btn::after { content: ""; position: absolute; inset: -4px; }   /* área táctil de 44 px sin agrandar el botón */
+.write-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.write-btn:hover { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.write-btn:active { transform: scale(.97); }
+.write-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+.app[data-view="community"] .write-btn,
+.app[data-view="library"] .write-btn { padding: 0; justify-content: center; }
+.app[data-view="community"] .write-btn svg,
+.app[data-view="library"] .write-btn svg { width: 22px; height: 22px; }
+.app[data-view="community"] .write-btn__label,
+.app[data-view="library"] .write-btn__label { display: none; }
+
+/* Tarjeta de lectura: una página, no una tarjeta de productividad */
+.rcard {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 28px 6px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .08);
+  touch-action: pan-y;
+}
+
+.rcard__top { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-2); min-height: 36px; }
+.rcard__tags { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-2); min-width: 0; }
+.rcard__cat { color: var(--soft); font-size: var(--fs-sm); letter-spacing: .02em; }
+.rcard__badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+}
+
+/* Escritos de la comunidad: el filo de la cita cambia de tono, sin llamar la atención */
+.rcard--community .quote { border-left-color: var(--soft); }
+@supports (color: color-mix(in srgb, red, blue)) {
+  .rcard--community .quote { border-left-color: color-mix(in srgb, var(--accent) 50%, var(--ink)); }
+}
+
+.more-link {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  margin-top: var(--gap-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+}
+.more-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.more-link + .byline { margin-top: 0; }
+
+/* Fila única de acciones */
+.rcard__actions {
+  display: flex;
+  justify-content: center;
+  gap: clamp(28px, 14vw, 80px);
+  margin-top: var(--gap-3);
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.iact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--soft);
+}
+.iact svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.iact__n { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.iact:hover { color: var(--ink); background: var(--card2); }
+.iact:active { background: var(--card2); }
+.iact[aria-pressed="true"] { color: var(--accent); }
+.iact[aria-pressed="true"] svg { fill: currentColor; }
+.iact--quiet { min-width: 40px; min-height: 40px; padding: 0 8px; margin-right: -8px; }
+.iact--quiet svg { width: 19px; height: 19px; }
+
+/* Flechas de navegación muy discretas en los bordes de la tarjeta */
+.edge {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  width: 24px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--soft);
+  opacity: .5;
+  transform: translateY(-50%);
+}
+.edge svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.edge--prev { left: 2px; }
+.edge--next { right: 2px; }
+.edge:hover, .edge:focus-visible { opacity: 1; color: var(--ink); }
+@media (hover: none) { .edge { opacity: .3; } }
+
+.today__next { text-align: center; color: var(--soft); font-size: var(--fs-sm); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .write-btn, .iact, .edge { transition: background-color .15s ease, color .15s ease, opacity .15s ease, transform .1s ease; }
+  .iact:active { transform: scale(.94); }
+  .today__body--next { animation: today-from-right .28s ease both; }
+  .today__body--prev { animation: today-from-left .28s ease both; }
+  @keyframes today-from-right { from { opacity: 0; transform: translateX(22px); } to { opacity: 1; transform: none; } }
+  @keyframes today-from-left { from { opacity: 0; transform: translateX(-22px); } to { opacity: 1; transform: none; } }
+}
+
+/* El botón flotante de Explorar y Biblioteca queda por encima de la barra horizontal también en escritorio */
+@media (min-width: 900px) {
+  .app[data-view="community"] .app__head button,
+  .app[data-view="library"] .app__head button { bottom: 92px; }
+}
+
+/* Marca: isópodo + nombre, en la cabecera compartida */
+.app__brand { display: flex; align-items: center; gap: 9px; }
+.brand__mark { flex: none; width: 40px; height: 24px; }
+.brand__mark .m-body { fill: var(--accent); }
+.brand__mark .m-seg { fill: none; stroke: var(--bg); stroke-width: 1.7; stroke-linecap: round; }
+.brand__mark .m-head { fill: var(--ink); }
+.brand__mark .m-eye { fill: var(--bg); }
+.brand__mark .m-line { fill: none; stroke: var(--soft); stroke-width: 1.7; stroke-linecap: round; }
+@media (min-width: 900px) { .brand__mark { width: 48px; height: 29px; } }
