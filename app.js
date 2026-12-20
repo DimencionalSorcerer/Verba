@@ -15,14 +15,16 @@
   var V = Verba.views;
 
   var LOCAL = D.LOCAL_USER_ID;
-  var VIEWS = ["today", "community", "tertulia", "library", "settings"];
+  var TABS = ["today", "community", "tertulia", "library"];      // barra inferior: exactamente cuatro pestañas
+  var VIEWS = TABS.concat(["profile", "settings"]);              // Perfil y Ajustes no tienen pestaña propia
 
   var S = {
     view: "today",
     off: 0,              // desplazamiento sobre la lectura de hoy
     c: V.cFresh(),       // filtros y orden de Explorar (antes Comunidad; independientes de Tertulia)
     t: V.tFresh(),       // filtros y orden de Tertulia
-    lib: "saved",        // sub-sección de Biblioteca
+    lib: "saved",        // sub-sección de Biblioteca (hoy solo guardados)
+    pf: "published",     // sub-pestaña de «Tu obra» en el Perfil: published | drafts
     topicId: null,       // tema activo de Tertulia
     replyTo: null,       // id del comentario al que se está respondiendo
     panel: null,         // función que devuelve {title, html} mientras hay un panel abierto
@@ -234,18 +236,29 @@
     S.replyTo = null;
     S.c.held = null;
     $("#app").setAttribute("data-view", name);
-    VIEWS.forEach(function (v) {
-      var on = v === name;
-      $("#view-" + v).hidden = !on;
-      var tab = $("#tab-" + v);
+    VIEWS.forEach(function (v) { $("#view-" + v).hidden = v !== name; });
+    var inTabs = TABS.indexOf(name) > -1;
+    TABS.forEach(function (v) {
+      var on = v === name, tab = $("#tab-" + v);
       tab.setAttribute("aria-selected", String(on));
-      tab.tabIndex = on ? 0 : -1;
+      tab.tabIndex = on || (!inTabs && v === "today") ? 0 : -1;   // en Perfil/Ajustes ninguna pestaña está activa, pero la barra sigue accesible
     });
+    syncHeadProfile();
     V.render[name]();
     $(".views").scrollTop = 0;
   }
 
+  /* Emblema de la cabecera: iniciales de la firma; marcado como página actual en Perfil y Ajustes. */
+  function syncHeadProfile() {
+    var b = $("#headProfile"), i = $("#headProfileInitials");
+    if (!b || !i) return;
+    i.textContent = V.initials(ST.signature());
+    if (S.view === "profile" || S.view === "settings") b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  }
+
   function refresh() {
+    syncHeadProfile();
     V.render[S.view]();
     if (S.panel && !S.panelEditing) showPanel(false);   // un editor abierto no se reconstruye: se perdería el cursor y el texto en curso
   }
@@ -287,7 +300,7 @@
       var pt = $("#panelTitle");
       if (pt) { pt.focus(); return; }
     }
-    var tab = $("#tab-" + S.view);
+    var tab = $("#tab-" + S.view) || $("#headProfile");
     if (tab) tab.focus();
   }
 
@@ -363,6 +376,7 @@
     SH.dispose();
     $("#panel").hidden = true;
     syncModalState();
+    syncHeadProfile();
     V.render[S.view]();
     restoreFocus(opener, info);
   }
@@ -541,7 +555,7 @@
       E.release(host);
       ST.setSignature(fields.authorName);
       closePanel();
-      toast(id ? "Cambios guardados" : daily ? "Guardado. Ya entra en la rotación de Hoy" : visibility === "public" ? "Publicado en Explorar" : "Guardado en tu biblioteca");
+      toast(id ? "Cambios guardados" : daily ? "Guardado. Ya entra en la rotación de Hoy" : visibility === "public" ? "Publicado en Explorar" : "Guardado en tus borradores");
     },
 
     comment: function (form, fd) {
@@ -606,12 +620,7 @@
         return;
       }
       S.profileDraft = null;
-      V.render.settings();
-      var b = $("#btn-profile");
-      if (b) {
-        b.textContent = "Guardado ✓";
-        setTimeout(function () { var x = $("#btn-profile"); if (x) x.textContent = "Guardar perfil"; }, 1800);
-      }
+      closePanel();                       // vuelve al Perfil ya actualizado
       toast("Perfil guardado");
     },
 
@@ -620,7 +629,7 @@
       clearSearchTimer("c");
       clearSearchTimer("t");
       ST.resetLocal({ profile: fd.get("profile") === "on" });
-      S.off = 0; S.topicId = null; S.replyTo = null; S.lib = "saved"; S.c = V.cFresh(); S.t = V.tFresh();
+      S.off = 0; S.topicId = null; S.replyTo = null; S.lib = "saved"; S.pf = "published"; S.c = V.cFresh(); S.t = V.tFresh();
       S.commentDrafts = {}; S.profileDraft = null;
       applyTheme(ST.theme());
       applyReading();
@@ -649,6 +658,27 @@
     propose: function () { openEntryForm(null, { visibility: "public", daily: true }); },
     newEntry: function () { openEntryForm(null, { visibility: ST.prefs().defaultVisibility }); },
     goToday: function () { setView("today"); },
+    openProfile: function () { setView("profile"); },
+    goProfile: function () { setView("profile"); },
+    openSettings: function () { setView("settings"); },
+    pfTab: function (id) {
+      S.pf = id === "drafts" ? "drafts" : "published";
+      V.render.profile();
+      var b = document.querySelector('#view-profile [data-act="pfTab"][data-id="' + S.pf + '"]');
+      if (b) b.focus();
+    },
+    editProfile: function () {
+      S.profileDraft = null;
+      openPanel(function () { return { title: "Editar perfil", html: V.profileFormHtml() }; });
+      S.panelEditing = true;              // el formulario no se reconstruye mientras se escribe
+    },
+    readEntry: function (id) {
+      openPanel(function () {
+        var p = V.commentsPanel(id);
+        p.title = "Tu escrito";
+        return p;
+      });
+    },
     setPref: function (id) {
       var p = String(id).split(":"), o = {};
       o[p[0]] = p[1];
@@ -947,8 +977,11 @@
 
   $(".tabs").addEventListener("keydown", function (ev) {
     if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
-    var i = VIEWS.indexOf(S.view) + (ev.key === "ArrowRight" ? 1 : -1);
-    var next = VIEWS[(i + VIEWS.length) % VIEWS.length];
+    var cur = ev.target.closest && ev.target.closest("[data-view]");
+    var at = TABS.indexOf(cur ? cur.dataset.view : S.view);
+    if (at < 0) return;
+    var i = at + (ev.key === "ArrowRight" ? 1 : -1);
+    var next = TABS[(i + TABS.length) % TABS.length];
     setView(next);
     $("#tab-" + next).focus();
   });
@@ -991,6 +1024,7 @@
   document.documentElement.setAttribute("data-theme", ST.theme());
   syncThemeColor();
   applyReading();
+  syncHeadProfile();
   setView("today");
   E.start($("#app"));
   document.addEventListener("visibilitychange", function () { if (!document.hidden) tickEditStatus(); });

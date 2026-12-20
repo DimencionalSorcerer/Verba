@@ -33,6 +33,9 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.12 2.12 0 0 1 3 3L7.5 18.5 3 20l1.5-4.5z"/><path d="m15 5 3 3"/></svg>
       <span class="write-btn__label">Escribir</span>
     </button>
+    <button class="profile-btn" id="headProfile" data-act="openProfile" aria-label="Abrir tu perfil" title="Perfil">
+      <span id="headProfileInitials" aria-hidden="true">T</span>
+    </button>
   </header>
 
   <div class="views">
@@ -40,7 +43,8 @@
     <section class="view" id="view-community" role="tabpanel" aria-labelledby="tab-community" hidden></section>
     <section class="view" id="view-tertulia" role="tabpanel" aria-labelledby="tab-tertulia" hidden></section>
     <section class="view" id="view-library" role="tabpanel" aria-labelledby="tab-library" hidden></section>
-    <section class="view" id="view-settings" role="tabpanel" aria-labelledby="tab-settings" hidden></section>
+    <section class="view" id="view-profile" role="region" aria-label="Perfil" hidden></section>
+    <section class="view" id="view-settings" role="region" aria-label="Ajustes" hidden></section>
   </div>
 
   <nav class="tabs" role="tablist" aria-label="Secciones">
@@ -62,11 +66,6 @@
   <button class="tab" role="tab" id="tab-library" data-view="library" aria-controls="view-library" aria-selected="false" tabindex="-1">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
     <span>Biblioteca</span>
-  </button>
-
-  <button class="tab" role="tab" id="tab-settings" data-view="settings" aria-controls="view-settings" aria-selected="false" tabindex="-1">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg>
-    <span>Ajustes</span>
   </button>
 </nav>
 

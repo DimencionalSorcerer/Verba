@@ -1,7 +1,7 @@
 /* ==========================================================================
    Verba · views.js
    Lógica de lectura diaria, clasificación, plantillas HTML y renderizado de las
-   5 vistas + formularios. Depende de data.js, storage.js, richtext.js, policy.js
+   vistas (Hoy, Explorar, Tertulia, Biblioteca, Perfil y Ajustes) + formularios. Depende de data.js, storage.js, richtext.js, policy.js
    y editor.js; inicializado por app.js vía Verba.views.init().
    ========================================================================== */
 (function (root) {
@@ -403,6 +403,7 @@
     comment: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
     copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
     share: '<path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/>',
+    gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
     prev: '<path d="m15 18-6-6 6-6"/>',
     next: '<path d="m9 18 6-6-6-6"/>'
   };
@@ -754,35 +755,111 @@
 
   /* ---------- Vista: Biblioteca ---------- */
 
+  /* ---------- Vista: Perfil ---------- */
+
+  function dayKey(d) { return d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate(); }
+
+  /* Racha: días seguidos (hasta hoy o, si hoy aún no, hasta ayer) en los que se creó al menos un escrito propio. */
+  function writingStreak() {
+    var days = {};
+    C.ST.entries().forEach(function (e) {
+      var t = Date.parse(e.createdAt);
+      if (!isNaN(t)) days[dayKey(new Date(t))] = 1;
+    });
+    var d = new Date(), n = 0;
+    d.setHours(12, 0, 0, 0);
+    if (!days[dayKey(d)]) d.setDate(d.getDate() - 1);
+    while (days[dayKey(d)]) { n++; d.setDate(d.getDate() - 1); }
+    return n;
+  }
+
+  /* Título de una obra; si no tiene, su primer verso o línea. */
+  function entryHeading(e) {
+    if (e.title) return e.title;
+    var line = (String(e.text).split("\n").filter(function (l) { return l.trim(); })[0] || "").trim();
+    return line.length > 70 ? line.slice(0, 70).replace(/\s+\S*$/, "") + "\u2026" : line;
+  }
+
+  /* Alcance real de un escrito propio: solo lo que existe en los datos. */
+  function reachText(e) {
+    var LOCAL = C.D.LOCAL_USER_ID, parts = [];
+    var saves = e.savedCount || 0, likes = e.likeCount || 0;
+    var cm = commentsFor("entry", e.id).filter(function (c) { return c.publishedBy !== LOCAL; }).length;
+    if (saves) parts.push(saves + (saves === 1 ? " guardado" : " guardados"));
+    if (likes) parts.push("\u2665 " + likes);
+    if (cm) parts.push(cm + (cm === 1 ? " comentario" : " comentarios"));
+    return parts.join(" \u00B7 ");
+  }
+
+  function workItem(e, isDraft) {
+    var esc = C.esc;
+    var canEdit = editableNow("entry", e);
+    var meta = [labelOf(C.D.WRITING_TYPES, typeOf(e)), fmtDate(isDraft ? e.createdAt : (e.publishedAt || e.createdAt))];
+    var reach = isDraft ? "" : reachText(e);
+    if (reach) meta.push(reach);
+    var badges = (isDraft ? '<span class="badge badge--quiet">Privado</span>' : "") + editBadges("entry", e, true);
+    var main = isDraft && canEdit ? "edit" : "readEntry";     // un borrador se retoma en el editor; lo publicado se lee
+    return '<li class="pf-item"><button class="pf-item__main" data-act="' + main + '" data-id="' + esc(e.id) + '">' +
+        '<span class="pf-item__title">' + esc(entryHeading(e)) + "</span>" +
+        '<span class="pf-item__meta">' + esc(meta.join(" \u00B7 ")) + "</span></button>" +
+      (badges ? '<div class="pf-item__badges">' + badges + "</div>" : "") +
+      '<div class="pf-item__acts">' +
+        (canEdit ? actBtn("edit", e.id, isDraft ? "Continuar" : "Editar") : "") +
+        actBtn("del", e.id, "Eliminar", " btn--danger") + "</div></li>";
+  }
+
+  function renderProfile() {
+    var ST = C.ST, p = ST.profile(), esc = C.esc;
+    var tab = C.S.pf === "drafts" ? "drafts" : "published";
+    var mine = ST.entries().slice().sort(newestFirst);
+    var published = mine.filter(function (e) { return e.visibility !== "private"; });
+    var drafts = mine.filter(function (e) { return e.visibility === "private"; });
+    var streak = writingStreak();
+    var stats = [[published.length, "Publicados"], [streak, streak === 1 ? "D\u00EDa de racha" : "D\u00EDas de racha"], [ST.saved().length, "Guardados"]];
+    var list = tab === "published" ? published : drafts;
+    var tabs = [["published", "Publicados (" + published.length + ")"], ["drafts", "Borradores (" + drafts.length + ")"]];
+
+    var body;
+    if (list.length) {
+      body = (tab === "drafts" ? '<p class="field__hint">Los borradores son privados: solo t\u00FA puedes verlos.</p>' : "") +
+        '<ul class="pf-list">' + list.map(function (e) { return workItem(e, tab === "drafts"); }).join("") + "</ul>";
+    } else if (tab === "published") {
+      body = '<div class="empty-state"><p><b>A\u00FAn no has publicado nada</b></p><p class="muted">Lo que publiques aparecer\u00E1 aqu\u00ED.</p><button class="btn btn--sm" data-act="newEntry">Escribir algo</button></div>';
+    } else {
+      body = '<div class="empty-state"><p><b>Sin borradores</b></p><p class="muted">Al escribir, elige \u00ABSolo yo\u00BB para guardarlo aqu\u00ED.</p><button class="btn btn--sm" data-act="newEntry">Escribir algo</button></div>';
+    }
+
+    C.$("#view-profile").innerHTML = '<div class="profile">' +
+      '<header class="pf-head">' +
+        '<button class="pf-gear" data-act="openSettings" aria-label="Ajustes" title="Ajustes">' + icon("gear") + "</button>" +
+        '<span class="avatar avatar--lg" aria-hidden="true">' + esc(initials(p.signature)) + "</span>" +
+        '<h2 class="pf-name">' + esc(p.signature) + "</h2>" +
+        '<p class="pf-handle">' + (p.handle ? "@" + esc(p.handle) : "Sin @usuario todav\u00EDa") + (p.location ? " \u00B7 " + esc(p.location) : "") + "</p>" +
+        (p.bio ? '<p class="pf-bio">' + esc(p.bio) + "</p>" : "") +
+        '<button class="btn btn--sm pf-edit" data-act="editProfile">Editar perfil</button>' +
+      "</header>" +
+      '<div class="pf-stats" role="group" aria-label="Resumen de actividad">' + stats.map(function (s) {
+        return '<div class="pf-stat"><b>' + s[0] + "</b><span>" + s[1] + "</span></div>";
+      }).join("") + "</div>" +
+      '<section class="pf-work" aria-labelledby="pf-work-title">' +
+        '<div class="pf-work__head"><h3 class="pf-work__title" id="pf-work-title">Tu obra</h3>' +
+          '<button class="btn btn--text" data-act="newEntry">Escribir</button></div>' +
+        '<div class="pf-tabs" role="group" aria-label="Tu obra">' + tabs.map(function (x) {
+          return '<button class="pf-tab" data-act="pfTab" data-id="' + x[0] + '" aria-pressed="' + (x[0] === tab) + '">' + esc(x[1]) + "</button>";
+        }).join("") + "</div>" +
+        body +
+      "</section></div>";
+  }
+
+  /* ---------- Vista: Biblioteca (lo que guardas; tu propia obra vive en el Perfil) ---------- */
+
   function renderLibrary() {
     var map = entryMap(), counts = commentCountsMap();
     var saved = C.ST.saved().reverse().map(function (id) { return map[id]; }).filter(Boolean);
-    var allMine = C.ST.entries().slice().sort(newestFirst);
-    var published = allMine.filter(function (e) { return e.visibility !== "private"; });
-    var drafts = allMine.filter(function (e) { return e.visibility === "private"; });
-    var tabs = [
-      ["saved", "Guardados (" + saved.length + ")"],
-      ["mine", "Mis escritos (" + published.length + ")"],
-      ["drafts", "Borradores (" + drafts.length + ")"]
-    ];
-    var body;
-
-        if (C.S.lib === "saved") {
-      body = saved.length
-        ? '<div class="feed">' + saved.map(function (e) { return entryCard(e, null, counts); }).join("") + "</div>"
-        : '<div class="empty-state"><p><b>Aún no guardas nada</b></p><p class="muted">Toca Guardar en cualquier lectura que te guste.</p><button class="btn btn--sm" data-act="goToday">Ir a Hoy</button></div>';
-    } else if (C.S.lib === "mine") {
-      body = published.length
-        ? '<div class="feed">' + published.map(function (e) { return entryCard(e, null, counts); }).join("") + "</div>"
-        : '<div class="empty-state"><p><b>Aún no has publicado nada</b></p><p class="muted">Lo que publiques aparecerá aquí.</p><button class="btn btn--sm" data-act="newEntry">Escribir algo</button></div>';
-    } else {
-      body = drafts.length
-        ? '<div class="feed">' + drafts.map(function (e) { return entryCard(e, null, counts); }).join("") + "</div>"
-        : '<div class="empty-state"><p><b>Sin borradores</b></p><p class="muted">Al escribir, elige visibilidad «Privado» para guardarlo aquí.</p><button class="btn btn--sm" data-act="newEntry">Escribir algo</button></div>';
-    }
-
-    C.$("#view-library").innerHTML =
-      '<div class="stack"><div class="chips nowrap-scroll" role="group" aria-label="Biblioteca">' + chipsHtml(tabs, C.S.lib, "lib") + "</div>" + body + "</div>";
+    var body = saved.length
+      ? '<div class="feed">' + saved.map(function (e) { return entryCard(e, null, counts); }).join("") + "</div>"
+      : '<div class="empty-state"><p><b>A\u00FAn no guardas nada</b></p><p class="muted">Toca Guardar en cualquier lectura que te guste.</p><button class="btn btn--sm" data-act="goToday">Ir a Hoy</button></div>';
+    C.$("#view-library").innerHTML = '<div class="stack"><div class="lib-head"><h2 class="greeting__title">Guardados</h2><span class="muted">' + saved.length + "</span></div>" + body + "</div>";
   }
 
   /* ---------- Vista: Ajustes ---------- */
@@ -800,13 +877,6 @@
       }).join("") + "</div></div>";
   }
 
-  function accountHtml() {
-    return '<div class="surface stack"><div class="row"><h3 class="grow">Cuenta y sincronización</h3>' +
-      '<span class="badge badge--quiet">Modo local · Sin sincronizar</span></div>' +
-      '<p class="muted">Todo vive en este dispositivo y funciona sin conexión. Con una cuenta (próximamente) podrás sincronizar entre dispositivos y publicar con tu perfil.</p>' +
-      '<button class="btn" data-act="account">Crear cuenta o iniciar sesión · Próximamente</button></div>';
-  }
-
   function captureProfileDraft(form) {
     if (!form) return;
     C.S.profileDraft = {
@@ -817,7 +887,7 @@
     };
   }
 
-  function profileHtml() {
+  function profileFormHtml() {
     var p = C.ST.profile(), L = C.ST.LIMITS, d = C.S.profileDraft, esc = C.esc;
     var sigVal = d ? d.signature : (p.signature === "Tú" ? "" : p.signature);
     var handleVal = d ? d.handle : p.handle;
@@ -826,7 +896,7 @@
     var prevName = sigVal.trim() || "Tú";
     var locs = LOCATIONS.slice();
     if (locVal && locs.indexOf(locVal) < 0) locs.push(locVal);
-    return '<form class="surface form" data-form="profile" novalidate><h3>Perfil público de autor</h3>' +
+    return '<form class="form" data-form="profile" novalidate>' +
       '<div class="row"><span class="avatar" id="avatar" aria-hidden="true">' + esc(initials(prevName)) + "</span>" +
         '<div class="byline grow"><b id="prev-name">' + esc(prevName) + '</b><span id="prev-handle">' + (handleVal ? "@" + esc(handleVal) : "Sin identificador") + "</span></div></div>" +
       '<div class="field"><label for="inp-signature">Firma de autor</label>' +
@@ -844,48 +914,56 @@
       '<button class="btn btn--primary" type="submit" id="btn-profile">Guardar perfil</button></form>';
   }
 
-  function readingHtml() {
+  function pendingRow(label, hint) {
+    return '<div class="pending"><span class="pending__text">' + C.esc(label) + '<span class="field__hint">' + C.esc(hint) + "</span></span>" +
+      '<span class="badge badge--quiet">Pendiente</span></div>';
+  }
+
+  function appearanceHtml() {
     var cur = C.ST.theme(), pr = C.ST.prefs(), esc = C.esc;
     var themes = THEMES.map(function (t) {
       return '<button class="theme-opt" data-act="setTheme" data-id="' + t[0] + '" aria-pressed="' + (t[0] === cur) + '">' +
         '<span class="swatch" aria-hidden="true">' + t[2].map(function (c) { return '<i style="background:' + c + '"></i>'; }).join("") + "</span>" +
         "<span>" + esc(t[1]) + "</span></button>";
     }).join("");
-    return '<div class="surface stack"><h3>Lectura y escritura</h3>' +
-      '<div class="field"><span class="field__label">Apariencia</span><div class="theme-grid" role="group" aria-label="Tema visual">' + themes + "</div></div>" +
-      chipRow("Tamaño de letra de lectura", "fontSize", FONT_OPTS, pr.fontSize) +
-      '<p class="post__text">La lectura se ajusta a tu medida.</p>' +
+    return '<section class="sgroup" aria-labelledby="sg-look"><h3 class="sgroup__title" id="sg-look">Apariencia</h3>' +
+      '<div class="field"><span class="field__label">Tema de color</span><div class="theme-grid" role="group" aria-label="Tema de color">' + themes + "</div></div>" +
+      chipRow("Tipograf\u00EDa de lectura", "fontSize", FONT_OPTS, pr.fontSize) +
+      '<p class="post__text">La lectura se ajusta a tu medida.</p></section>';
+  }
+
+  function preferencesHtml() {
+    var pr = C.ST.prefs(), blocked = C.ST.blocked(), esc = C.esc;
+    var list = blocked.length
+      ? blocked.map(function (b) {
+          return '<div class="row"><span class="grow">' + esc(b.name) + ' <span class="muted">\u00B7 ' + (b.kind === "blocked" ? "bloqueado" : "silenciado") + "</span></span>" +
+            actBtn("unblock", b.id, "Quitar") + "</div>";
+        }).join("")
+      : '<p class="muted">No has silenciado ni bloqueado a nadie. Cuando haya comunidad con cuentas, podr\u00E1s gestionarlo desde aqu\u00ED.</p>';
+    return '<section class="sgroup" aria-labelledby="sg-prefs"><h3 class="sgroup__title" id="sg-prefs">Preferencias</h3>' +
       chipRow("Visibilidad al crear un escrito", "defaultVisibility", VIS_OPTS, pr.defaultVisibility) +
       chipRow("Cambio de la lectura de Hoy", "dailyFreq", FREQ_OPTS, String(pr.dailyFreq)) +
       '<p class="field__hint">' + esc(FREQ_HINT[pr.dailyFreq]) + "</p>" +
-    "</div>";
+      pendingRow("Idioma", "Por ahora Verba solo est\u00E1 en espa\u00F1ol.") +
+      pendingRow("Notificaciones", "Necesitan cuentas y un servidor que las env\u00EDe.") +
+      '<div class="stack"><span class="field__label">Filtros de contenido \u00B7 autores silenciados y bloqueados</span>' + list + "</div></section>";
   }
 
-  function privacyHtml() {
-    var pv = C.ST.privacy(), blocked = C.ST.blocked(), esc = C.esc;
-    var list = blocked.length
-      ? blocked.map(function (b) {
-          return '<div class="row"><span class="grow">' + esc(b.name) + ' <span class="muted">· ' + (b.kind === "blocked" ? "bloqueado" : "silenciado") + "</span></span>" +
-            actBtn("unblock", b.id, "Quitar") + "</div>";
-        }).join("")
-      : '<p class="muted">No has silenciado ni bloqueado a nadie. Cuando haya comunidad con cuentas, podrás gestionarlo desde aquí.</p>';
-    return '<div class="surface stack"><h3>Privacidad y moderación</h3>' +
-      switchRow("allowComments", "Permitir comentarios en mis escritos públicos", "Si lo apagas, tus escritos se leen sin formulario de comentarios.", pv.allowComments) +
-      switchRow("dailyEligible", "Permitir que mis textos sean destacados en Hoy", "Si lo apagas, tus textos salen de la rotación de Hoy.", pv.dailyEligible) +
-      '<div class="stack"><span class="field__label">Autores silenciados y bloqueados</span>' + list + "</div></div>";
-  }
-
-  function dataHtml() {
-    var ST = C.ST, es = ST.entries(), pub = es.filter(function (e) { return e.visibility === "public"; }).length;
-    var last = ST.lastBackup();
-    var stats = [["Publicados", pub], ["Borradores", es.length - pub], ["Guardados", ST.saved().length], ["Comentarios", ST.comments().length], ["Temas", ST.topics().length]];
-    return '<div class="surface stack"><h3>Respaldo y control de datos</h3>' +
-      '<div class="stats">' + stats.map(function (s) { return '<div class="stat"><b>' + s[1] + "</b><span>" + s[0] + "</span></div>"; }).join("") + "</div>" +
-      '<p class="muted">Último respaldo: ' + (last ? C.esc(new Date(last).toLocaleDateString("es-DO", { day: "numeric", month: "short", year: "numeric" })) : "nunca") +
-      ". Al importar, el archivo se suma a lo que ya tienes en este dispositivo.</p>" +
-      '<button class="btn btn--primary" data-act="export">Exportar respaldo</button>' +
-      '<button class="btn" data-act="import">Importar respaldo</button>' +
-      '<button class="btn btn--text btn--danger" data-act="resetData">Restablecer datos locales…</button></div>';
+  function accountSettingsHtml() {
+    var pv = C.ST.privacy(), last = C.ST.lastBackup();
+    return '<section class="sgroup" aria-labelledby="sg-acct"><div class="row"><h3 class="sgroup__title grow" id="sg-acct">Cuenta</h3>' +
+        '<span class="badge badge--quiet">Modo local \u00B7 Sin sincronizar</span></div>' +
+      pendingRow("Correo electr\u00F3nico", "Llegar\u00E1 con las cuentas. Mientras tanto todo vive en este dispositivo.") +
+      '<div class="stack"><span class="field__label">Privacidad</span>' +
+        switchRow("allowComments", "Permitir comentarios en mis escritos p\u00FAblicos", "Si lo apagas, tus escritos se leen sin formulario de comentarios.", pv.allowComments) +
+        switchRow("dailyEligible", "Permitir que mis textos sean destacados en Hoy", "Si lo apagas, tus textos salen de la rotaci\u00F3n de Hoy.", pv.dailyEligible) + "</div>" +
+      '<div class="stack"><span class="field__label">Exportaci\u00F3n de escritos</span>' +
+        '<p class="muted">\u00DAltimo respaldo: ' + (last ? C.esc(new Date(last).toLocaleDateString("es-DO", { day: "numeric", month: "short", year: "numeric" })) : "nunca") +
+        ". El respaldo incluye tus escritos y borradores. Al importar, el archivo se suma a lo que ya tienes en este dispositivo.</p>" +
+        '<button class="btn btn--primary" data-act="export">Exportar escritos y respaldo</button>' +
+        '<button class="btn" data-act="import">Importar respaldo</button>' +
+        '<button class="btn btn--text btn--danger" data-act="resetData">Restablecer datos locales\u2026</button></div>' +
+      pendingRow("Cerrar sesi\u00F3n", "No hay sesi\u00F3n que cerrar: a\u00FAn no existen las cuentas.") + "</section>";
   }
 
   function syncProfilePreview() {
@@ -898,7 +976,10 @@
   }
 
   function renderSettings() {
-    C.$("#view-settings").innerHTML = '<div class="stack">' + readingHtml() + profileHtml() + privacyHtml() + dataHtml() + accountHtml() + "</div>";
+    C.$("#view-settings").innerHTML = '<div class="stack"><div class="set-head">' +
+      '<button class="btn btn--text set-back" data-act="goProfile">' + icon("prev") + "<span>Perfil</span></button>" +
+      '<h2 class="set-title" id="settingsTitle">Ajustes</h2></div>' +
+      appearanceHtml() + preferencesHtml() + accountSettingsHtml() + "</div>";
   }
 
   /* ---------- Paneles y formularios ---------- */
@@ -907,7 +988,7 @@
     var e = entryById(entryId);
     if (!e) return { title: "Comentarios", html: '<p class="empty">Esta lectura ya no existe.</p>' };
     var off = e.publishedBy === C.D.LOCAL_USER_ID && !C.ST.privacy().allowComments
-      ? "Los comentarios están desactivados en tus escritos (Ajustes › Privacidad)." : false;
+      ? "Los comentarios están desactivados en tus escritos (Ajustes › Cuenta › Privacidad)." : false;
     var saved = C.ST.isSaved(e.id);
     var bar = '<div class="post__foot">' + likeBtn(e) + actBtn("save", e.id, withCount(saved ? "Guardado" : "Guardar", savesOf(e))) +
       actBtn("copy", e.id, "Copiar") + actBtn("shareImage", e.id, "Imagen") + "</div>";
@@ -1024,6 +1105,7 @@
     entryById: entryById,
     topicById: topicById,
     sig: sig,
+    initials: initials,
     typeOf: typeOf,
     likesOf: likesOf,
     savesOf: savesOf,
@@ -1042,6 +1124,7 @@
     exportFallbackPanelHtml: exportFallbackPanelHtml,
     syncEntryForm: syncEntryForm,
     captureProfileDraft: captureProfileDraft,
+    profileFormHtml: profileFormHtml,
     syncProfilePreview: syncProfilePreview,
     renderFeed: renderFeed,
     renderConvs: renderConvs,
@@ -1050,6 +1133,7 @@
       community: renderCommunity,
       tertulia: renderTertulia,
       library: renderLibrary,
+      profile: renderProfile,
       settings: renderSettings
     }
   };

@@ -1,5 +1,5 @@
 /* Verba · sw.js — caché offline. Sube CACHE cada vez que cambies archivos de CORE_REQUIRED. */
-const CACHE = "verba-v26";
+const CACHE = "verba-v27";
 const FONT_CACHE = "verba-fonts-v1";
 /* Motor del editor (~390 KB, ~125 KB gzip): NO se precachea en la instalación. Se descarga la
    primera vez que alguien abre un editor y desde entonces funciona sin conexión. Vive en su propia
